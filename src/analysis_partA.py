@@ -70,9 +70,11 @@ def check_numpy_vs_pandas(m, tol=1e-6):
     pd_pct = b.loc[cities, "pct_orders_above_60_min"].to_numpy()
     pd_mat = (a.pivot(index="city", columns="weather", values="mean_delivery_time")
                .loc[cities, wthr].to_numpy())
-    assert np.allclose(pct, pd_pct, atol=tol, rtol=0), "NumPy % above 60 != pandas"
-    assert np.allclose(mat, pd_mat, atol=tol, rtol=0), "NumPy mean matrix != pandas"
-    return cities, wthr, pct, mat
+    diff_pct = float(np.max(np.abs(pct - pd_pct)))
+    diff_mat = float(np.max(np.abs(mat - pd_mat)))
+    assert diff_pct <= tol, f"NumPy % above 60 != pandas (max diff {diff_pct})"
+    assert diff_mat <= tol, f"NumPy mean matrix != pandas (max diff {diff_mat})"
+    return cities, wthr, pct, mat, diff_pct, diff_mat
 
 
 # ------------------------------------------------------------------- task 7

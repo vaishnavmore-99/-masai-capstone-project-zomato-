@@ -1,6 +1,6 @@
 """Part A: cleaning, assertions, train/test split, outlier flag and imputation.
 
-Run from the repository root (see src/run_partA.py).
+Run from the repository root (see scripts/partA_clean_and_audit.py).
 Cleaning steps 1-4 are applied in the order required by the brief and each step is
 logged (row count + missing-cell count) to reports/partA_data_audit.md.
 """

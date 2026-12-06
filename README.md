@@ -8,7 +8,7 @@ Status: Part A (data foundation and statistical audit) is complete; Parts B to E
 ```
 pip install -r requirements.txt
 python data/generate_data.py
-python src/run_partA.py
+python scripts/partA_clean_and_audit.py
 ```
 
 ## Repository layout
@@ -16,7 +16,7 @@ python src/run_partA.py
 - `data/` generator, generated files, train/test splits
 - `src/cleaning.py` cleaning, assertions, split, outlier flag, imputation
 - `src/analysis_partA.py` merge, NumPy exercise, EDA, hypothesis tests
-- `src/run_partA.py` runs all of Part A
+- `scripts/partA_clean_and_audit.py` runs all of Part A
 - `reports/partA_data_audit.md` row and missing-value counts after each cleaning step
 - `reports/partA_analysis.md` tables for tasks 5 to 8
 

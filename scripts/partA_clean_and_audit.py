@@ -1,10 +1,15 @@
-"""Run all of Part A from the repository root:  python src/run_partA.py
+"""Run all of Part A from the repository root:  python scripts/partA_clean_and_audit.py
 
 Writes: reports/partA_data_audit.md, reports/partA_analysis.md,
         data/train.csv, data/test.csv, data/train_imputed.csv, data/test_imputed.csv
 """
+import os
+import sys
+
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 import analysis_partA as A
 import cleaning as C
@@ -27,6 +32,7 @@ train_imp, test_imp, fills = C.impute_train_test(train, test)
 train_imp.to_csv("data/train_imputed.csv", index=False)
 test_imp.to_csv("data/test_imputed.csv", index=False)
 print("train/test rows:", len(train), len(test))
+print("Training-only: outlier fences, imputation values, skewness, correlations and all test statistics use the TRAIN set; the test set is never used to compute them.")
 
 # ---- task 5: merge + pandas tables (reload the saved imputed file)
 train_imp = pd.read_csv("data/train_imputed.csv")
@@ -35,7 +41,8 @@ merged = A.merge_tables(train_imp, pd.read_csv("data/restaurants.csv"),
 tab_a, tab_b = A.pandas_tables(merged)
 
 # ---- task 6: NumPy versions, asserted equal to pandas within 1e-6
-cities, wthr, pct, mat = A.check_numpy_vs_pandas(merged, tol=1e-6)
+cities, wthr, pct, mat, diff_pct, diff_mat = A.check_numpy_vs_pandas(merged, tol=1e-6)
+print(f"NumPy vs pandas max absolute difference: per-city % = {diff_pct:.2e}, 5x3 matrix = {diff_mat:.2e} (limit 1e-6)")
 np_pct = pd.DataFrame({"pct_orders_above_60_min": pct}, index=pd.Index(cities, name="city"))
 np_mat = pd.DataFrame(mat, index=pd.Index(cities, name="city"), columns=wthr)
 
