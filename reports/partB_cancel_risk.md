@@ -39,3 +39,118 @@ Both columns are unavailable when the cancellation prediction is needed (at orde
 | delivery_time_min | Excluded (new in Stage 2) | The delivery time is only known after the order has been delivered; it is the Stage 1 target, not an order-time input. |
 | prep_time_min | Excluded (same decision as Stage 1) | The realised kitchen time is not known at order time; the restaurant's average prep time (`avg_prep_min`) is used instead. |
 | rider_load | Kept (same decision as Stage 1) | Known at dispatch: the platform's own count of orders the rider already carries. |
+
+## Task 11: logistic regression at the default 0.5 threshold
+
+Features: the leak-free Stage 1 set with `drop="first"` one-hot encoding. Figures are on the test set and are reporting figures only; nothing is chosen from them.
+
+| Model | TN | FP | FN | TP | Precision | Recall | F1 | PR-AUC |
+|---|---|---|---|---|---|---|---|---|
+| Logistic regression, default | 2228 | 7 | 142 | 15 | 0.6818 | 0.0955 | 0.1676 | 0.3351 |
+| Logistic regression, class weights | 1656 | 579 | 41 | 116 | 0.1669 | 0.7389 | 0.2723 | 0.3329 |
+
+Precision, recall and F1 were also computed by hand from the confusion-matrix cells (precision = TP / (TP + FP), recall = TP / (TP + FN), F1 = 2PR / (P + R)); an assertion confirms they equal the library values.
+
+**Class predictions versus predicted probabilities (five test orders across the risk range, default model):**
+
+| Order | Predicted probability | Predicted class at 0.5 | Actual |
+|---|---|---|---|
+| 106784 | 0.783 | 1 | 1 |
+| 103573 | 0.545 | 1 | 1 |
+| 109992 | 0.401 | 0 | 1 |
+| 108837 | 0.200 | 0 | 1 |
+| 109405 | 0.050 | 0 | 0 |
+
+[Write in your own words: a probability is a graded risk score, while the class prediction throws that information away at one cut-off. With rare cancellations the default model rarely reaches 0.5, so it says "not cancelled" even for orders it considers fairly risky, which explains its low recall. Class weights trade precision for recall.]
+
+## Task 12: five approaches with stratified cross-validation
+
+Stratified 5-fold CV on the training set (`shuffle=True`, `random_state=42`), identical folds for every approach. SMOTE is applied only inside each training fold through an `imblearn.pipeline.Pipeline`; validation folds and the test set are never oversampled. The XGBoost classifier uses `scale_pos_weight` = negatives / positives = 14.28.
+
+| Approach | PR-AUC | ROC-AUC | Precision | Recall | F1 | PR-AUC fold std |
+|---|---|---|---|---|---|---|
+| (a) Logistic regression, default | 0.2625 | 0.7798 | 0.512 | 0.053 | 0.095 | 0.0372 |
+| (b) Logistic regression, class weights | 0.2528 | 0.7773 | 0.153 | 0.682 | 0.250 | 0.0342 |
+| (c) Logistic regression + SMOTE | 0.2517 | 0.7737 | 0.153 | 0.682 | 0.249 | 0.0335 |
+| (d) Random forest, class weights | 0.2543 | 0.7731 | 0.241 | 0.414 | 0.304 | 0.0392 |
+| (e) XGBoost, scale_pos_weight | 0.2533 | 0.7725 | 0.175 | 0.580 | 0.268 | 0.0290 |
+
+**Chosen by the stated criterion (highest mean cross-validated PR-AUC):** (a) Logistic regression, default. The runner-up is (d) Random forest, class weights; the gap is 0.0082 against a fold standard deviation of 0.0372, so this is a near-tie (the difference is smaller than one fold standard deviation), but the best is still picked by the stated criterion.
+
+[Write in your own words: what the table shows about class weights and SMOTE compared with the plain model, and why precision and recall at 0.5 move while PR-AUC barely does.]
+
+## Task 13: interpretable tree and pruning
+
+The pruning strength was chosen by stratified 5-fold CV on the training set (PR-AUC) over `max_depth` in [2, 3, 4] and `min_samples_leaf` in [20, 50, 100, 200]; the best was `max_depth=4`, `min_samples_leaf=50`.
+
+| Tree | Depth | Leaves | Train PR-AUC | Test PR-AUC | Train minus test |
+|---|---|---|---|---|---|
+| Unpruned tree (no depth limit) | 21 | 748 | 1.0000 | 0.0825 | 0.9175 |
+| Pruned tree (max_depth=4, min_samples_leaf=50) | 4 | 14 | 0.2033 | 0.2041 | -0.0008 |
+
+**Root Gini impurity by hand:** 1 - (p0^2 + p1^2) with p1 = 0.065426 gives 0.1222916096; the library reports 0.1222916096, and an assertion confirms they agree within 1e-9.
+
+[Write in your own words: how the train-test gap changed after pruning and why an unpruned tree memorises the training data.]
+
+**Pruned tree rules (text, depth at most 4):**
+
+```
+|--- distance_km <= 1.52
+|   |--- payment_mode_cod <= 0.50
+|   |   |--- order_value_inr <= 0.02
+|   |   |   |--- rider_load <= 0.36
+|   |   |   |   |--- class: 0
+|   |   |   |--- rider_load >  0.36
+|   |   |   |   |--- class: 0
+|   |   |--- order_value_inr >  0.02
+|   |   |   |--- rider_load <= 1.07
+|   |   |   |   |--- class: 0
+|   |   |   |--- rider_load >  1.07
+|   |   |   |   |--- class: 0
+|   |--- payment_mode_cod >  0.50
+|   |   |--- rider_load <= 1.78
+|   |   |   |--- order_value_inr <= 0.05
+|   |   |   |   |--- class: 0
+|   |   |   |--- order_value_inr >  0.05
+|   |   |   |   |--- class: 0
+|   |   |--- rider_load >  1.78
+|   |   |   |--- class: 0
+|--- distance_km >  1.52
+|   |--- rider_load <= 0.36
+|   |   |--- payment_mode_cod <= 0.50
+|   |   |   |--- order_value_inr <= -0.00
+|   |   |   |   |--- class: 0
+|   |   |   |--- order_value_inr >  -0.00
+|   |   |   |   |--- class: 0
+|   |   |--- payment_mode_cod >  0.50
+|   |   |   |--- class: 0
+|   |--- rider_load >  0.36
+|   |   |--- order_value_inr <= -0.16
+|   |   |   |--- avg_prep_min <= 0.05
+|   |   |   |   |--- class: 0
+|   |   |   |--- avg_prep_min >  0.05
+|   |   |   |   |--- class: 0
+|   |   |--- order_value_inr >  -0.16
+|   |   |   |--- hour_cos <= -1.08
+|   |   |   |   |--- class: 0
+|   |   |   |--- hour_cos >  -1.08
+|   |   |   |   |--- class: 0
+```
+
+## Task 14: threshold tuning by business cost
+
+Business costs: a missed cancellation (false negative) costs INR 120; a flag on an order that would have been completed (false positive) costs INR 15. Chosen model: **(a) Logistic regression, default**. Thresholds from 0.05 to 0.95 in steps of 0.01 were swept on the **out-of-fold** predictions of the training set; the test set played no part in choosing.
+
+- Lowest expected cost: **INR 5637.5 per 1,000 orders at threshold 0.10** (INR 7492.2 at 0.50).
+- For well-calibrated probabilities the break-even rule is flag when p > 15/(15+120) = 0.111.
+
+**Fixed threshold applied to the test set:**
+
+| Threshold | TN | FP | FN | TP | Precision | Recall | Cost (INR per 1,000 orders) |
+|---|---|---|---|---|---|---|---|
+| Chosen threshold 0.10 | 1898 | 337 | 64 | 93 | 0.2163 | 0.5924 | 5324.0 |
+| Default threshold 0.50 | 2228 | 7 | 142 | 15 | 0.6818 | 0.0955 | 7167.6 |
+
+The threshold is saved in `models/cancel_threshold.json`.
+
+[Write in your own words: why the cost-optimal threshold is far below 0.5 and what the business trades off by lowering it.]
