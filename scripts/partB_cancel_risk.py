@@ -4,11 +4,13 @@ Built step by step.  Step 1 = tasks 9 and 10.
 RULE (same as Stage 1): the test set is only used to REPORT figures, never to choose a model,
 a setting, a feature or a threshold.
 """
+import hashlib
 import json
 import os
 import sys
 
-
+import joblib
+import shap
 import numpy as np
 import pandas as pd
 from imblearn.over_sampling import SMOTE
@@ -387,6 +389,104 @@ report += [
     "The threshold is saved in `models/cancel_threshold.json`.\n",
     "[Write in your own words: why the cost-optimal threshold is far below 0.5 and what the "
     "business trades off by lowering it.]\n",
+]
+     # ------------------------------------------------------------- TASK 15
+# SHAP explanations for the tree-based candidate (XGBoost was not the best approach, so it is
+# fitted here for this task). Preprocessing is fitted on the TRAINING set only.
+prep_only = Pipeline([
+    ("features", FunctionTransformer(build_features, kw_args={"freq_counts": freq_counts})),
+    ("prep", make_preprocessor(linear=False)),
+])
+Xtr_t = prep_only.fit_transform(X_train)
+Xte_t = prep_only.transform(X_test)
+shap_names = [n.split("__", 1)[1] for n in prep_only.named_steps["prep"].get_feature_names_out()]
+
+xgb_shap = XGBClassifier(scale_pos_weight=neg_pos_ratio, n_estimators=200, max_depth=3,
+                         learning_rate=0.1, subsample=0.8, colsample_bytree=0.8,
+                         eval_metric="logloss", random_state=42, n_jobs=-1).fit(Xtr_t, y_train)
+explainer = shap.TreeExplainer(xgb_shap)
+sv = np.asarray(explainer.shap_values(Xte_t))                         # (orders, features), log-odds
+base_value = float(np.ravel(explainer.expected_value)[0])
+raw_margin = xgb_shap.predict(Xte_t, output_margin=True)             # log-odds, NOT a probability
+proba_x = xgb_shap.predict_proba(Xte_t)[:, 1]
+
+mean_abs = np.abs(sv).mean(axis=0)
+top5_global = np.argsort(-mean_abs)[:5]
+print("Global SHAP importance (mean |SHAP|, five largest): " +
+      ", ".join(f"{shap_names[j]} ({mean_abs[j]:.3f})" for j in top5_global))
+
+typical_risk = 1 / (1 + np.exp(-base_value))
+picks = [("highest predicted risk", int(np.argmax(proba_x))),
+         ("near the median", int(np.argmin(np.abs(proba_x - np.median(proba_x))))),
+         ("lowest predicted risk", int(np.argmin(proba_x)))]
+shap_rows, shap_sentences = [], []
+for label, i in picks:
+    # Additivity: base value + sum of SHAP values must equal the raw model output (log-odds).
+    assert abs(base_value + sv[i].sum() - raw_margin[i]) < 1e-4, f"SHAP additivity fails for {label}"
+    top3 = np.argsort(-np.abs(sv[i]))[:3]
+    contribs = [(shap_names[j], float(sv[i][j])) for j in top3]
+    shap_rows.append((label, int(test["order_id"].iloc[i]), float(proba_x[i]), float(raw_margin[i]), contribs))
+    print(f"SHAP, {label} (order {test['order_id'].iloc[i]}): base value = {base_value:.4f}, "
+          f"sum of SHAP = {sv[i].sum():+.4f}, raw output = {raw_margin[i]:.4f}  (additivity assertion passed)")
+    print("   top 3: " + ", ".join(f"{n} {v:+.3f}" for n, v in contribs))
+    reasons = ", ".join(f"{n} {'raises' if v > 0 else 'lowers'} the risk" for n, v in contribs)
+    shap_sentences.append(        f"Order {test['order_id'].iloc[i]} ({label}): the model scores it {proba_x[i]:.0%} on its risk "
+        f"scale (higher means more likely to cancel; the weighted model overstates absolute risk); "
+        f"the main reasons are that {reasons}.")
+report += [
+    "## Task 15: SHAP explanation (XGBoost candidate)\n",
+    "XGBoost was not the best approach by cross-validated PR-AUC, so it was fitted for this task on "
+    "the training set; SHAP values come from `shap.TreeExplainer` on the test orders. SHAP values "
+    "are in log-odds units.\n",
+        f"**Base value (log-odds):** {base_value:.4f}. Because the model uses `scale_pos_weight` "
+    f"(about {neg_pos_ratio:.1f}), its probabilities are inflated compared with the real "
+    f"cancellation rate of {rate_tr:.1%}; read them as a risk ranking, not calibrated probabilities.\n",
+    "**Global importance, five features with the highest mean absolute SHAP value:**\n",
+    "| Feature | Mean absolute SHAP |",
+    "|---|---|",
+] + [f"| {shap_names[j]} | {mean_abs[j]:.4f} |" for j in top5_global] + [
+    "",
+    "**Three test orders** (base value + sum of SHAP values equals the raw log-odds output to within "
+    "1e-4; asserted in the code):\n",
+    "| Case | Order | Predicted risk | Raw output (log-odds) | Top three contributions |",
+    "|---|---|---|---|---|",
+] + [f"| {l} | {o} | {p:.1%} | {m:.4f} | " + "; ".join(f"{n} {v:+.3f}" for n, v in c) + " |"
+     for l, o, p, m, c in shap_rows] + [
+    "",
+    "**One sentence per prediction, as an operations manager would read it "
+    "(rewrite in your own words):**\n",
+] + [f"- {t}" for t in shap_sentences] + [""]
+
+# ------------------------------------------------------------- TASK 16
+# Save the final fitted pipeline (build_features first) chosen in task 12 and fitted in task 14.
+CANCEL_MODEL_PATH = "models/cancel_pipeline.joblib"
+joblib.dump(final_cancel_pipe, CANCEL_MODEL_PATH, compress=3)
+cancel_mb = os.path.getsize(CANCEL_MODEL_PATH) / (1024 * 1024)
+assert cancel_mb < 25, f"model file is {cancel_mb:.1f} MB, limit is 25 MB"
+with open(CANCEL_MODEL_PATH, "rb") as fh:
+    cancel_hash = hashlib.sha256(fh.read()).hexdigest()
+
+reloaded = joblib.load(CANCEL_MODEL_PATH)
+five_rows = X_test.head(5)
+assert np.allclose(reloaded.predict_proba(five_rows)[:, 1],
+                   final_cancel_pipe.predict_proba(five_rows)[:, 1]), "reloaded model differs"
+step_name, step_obj = reloaded.steps[0]
+assert step_name == "features" and isinstance(step_obj, FunctionTransformer) \
+    and "freq_counts" in step_obj.kw_args, "build_features must be the first pipeline step"
+print(f"Saved {CANCEL_MODEL_PATH}: {cancel_mb:.3f} MB   SHA-256 = {cancel_hash}")
+print("First step of the saved pipeline:", step_name, "(FunctionTransformer with freq_counts inside)")
+print("Five test orders, predicted cancellation probability:",
+      np.round(reloaded.predict_proba(five_rows)[:, 1], 3).tolist())
+
+report += [
+    "## Task 16: saved artefact\n",
+    f"- **File:** `{CANCEL_MODEL_PATH}` (saved with `joblib.dump(..., compress=3)`), "
+    f"{cancel_mb:.3f} MB (limit 25 MB).",
+    f"- **SHA-256:** `{cancel_hash}`",
+    f"- **Model inside:** {best_name}, fitted on the whole training set; `build_features` is the "
+    "first pipeline step. Use it with the threshold in `models/cancel_threshold.json`.",
+    "- **Security note:** a `.joblib` file is a pickle and can run code when loaded, so a model file "
+    "must never be loaded from an untrusted source.\n",
 ]
 with open("reports/partB_cancel_risk.md", "w", encoding="utf-8") as f:
     f.write("\n".join(report))

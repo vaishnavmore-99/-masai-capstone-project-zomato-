@@ -154,3 +154,40 @@ Business costs: a missed cancellation (false negative) costs INR 120; a flag on 
 The threshold is saved in `models/cancel_threshold.json`.
 
 [Write in your own words: why the cost-optimal threshold is far below 0.5 and what the business trades off by lowering it.]
+
+## Task 15: SHAP explanation (XGBoost candidate)
+
+XGBoost was not the best approach by cross-validated PR-AUC, so it was fitted for this task on the training set; SHAP values come from `shap.TreeExplainer` on the test orders. SHAP values are in log-odds units.
+
+**Base value (log-odds):** 0.1674. Because the model uses `scale_pos_weight` (about 14.3), its probabilities are inflated compared with the real cancellation rate of 6.5%; read them as a risk ranking, not calibrated probabilities.
+
+**Global importance, five features with the highest mean absolute SHAP value:**
+
+| Feature | Mean absolute SHAP |
+|---|---|
+| rider_load | 0.5313 |
+| distance_km | 0.4917 |
+| order_value_inr | 0.4708 |
+| payment_mode_cod | 0.4427 |
+| promo_used | 0.2707 |
+
+**Three test orders** (base value + sum of SHAP values equals the raw log-odds output to within 1e-4; asserted in the code):
+
+| Case | Order | Predicted risk | Raw output (log-odds) | Top three contributions |
+|---|---|---|---|---|
+| highest predicted risk | 106784 | 95.9% | 3.1561 | distance_km +1.057; payment_mode_cod +0.689; rider_load +0.499 |
+| near the median | 111172 | 25.3% | -1.0827 | avg_prep_min -1.158; payment_mode_cod +0.794; rider_load -0.567 |
+| lowest predicted risk | 100533 | 0.4% | -5.5092 | order_value_inr -1.843; rider_load -0.956; distance_km -0.865 |
+
+**One sentence per prediction, as an operations manager would read it (rewrite in your own words):**
+
+- Order 106784 (highest predicted risk): the model scores it 96% on its risk scale (higher means more likely to cancel; the weighted model overstates absolute risk); the main reasons are that distance_km raises the risk, payment_mode_cod raises the risk, rider_load raises the risk.
+- Order 111172 (near the median): the model scores it 25% on its risk scale (higher means more likely to cancel; the weighted model overstates absolute risk); the main reasons are that avg_prep_min lowers the risk, payment_mode_cod raises the risk, rider_load lowers the risk.
+- Order 100533 (lowest predicted risk): the model scores it 0% on its risk scale (higher means more likely to cancel; the weighted model overstates absolute risk); the main reasons are that order_value_inr lowers the risk, rider_load lowers the risk, distance_km lowers the risk.
+
+## Task 16: saved artefact
+
+- **File:** `models/cancel_pipeline.joblib` (saved with `joblib.dump(..., compress=3)`), 0.004 MB (limit 25 MB).
+- **SHA-256:** `9a992cb49b03c7710759d7feeb81c8b4fa8e2db744fc4a31da937aaa54902cfd`
+- **Model inside:** (a) Logistic regression, default, fitted on the whole training set; `build_features` is the first pipeline step. Use it with the threshold in `models/cancel_threshold.json`.
+- **Security note:** a `.joblib` file is a pickle and can run code when loaded, so a model file must never be loaded from an untrusted source.
