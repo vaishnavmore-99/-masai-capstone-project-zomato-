@@ -59,3 +59,16 @@ Training uses a `DataLoader` with mini-batches of 256 and shuffling on. Each bat
 The best weights were saved with `torch.save(model.state_dict(), "models/cancel_mlp.pt")`, reloaded into a freshly constructed model, and the validation logits matched (maximum absolute difference 0.00e+00, below 1e-6; asserted in the code).
 
 [Write in your own words: what the learning-rate column shows about the scheduler and why early stopping protects against overfitting.]
+
+## Task 21: comparison on the test set
+
+Each model uses a decision threshold chosen by cost (INR 120 per missed cancellation, INR 15 per unnecessary call) on non-test predictions: the Stage 2 threshold comes from training out-of-fold predictions (task 14), the network's from its validation predictions. The test set is used only to report.
+
+| Model | Threshold | Test PR-AUC | Recall | Precision | Cost (INR per 1,000 orders) |
+|---|---|---|---|---|---|
+| Stage 2: logistic regression | 0.10 | 0.3351 | 0.5924 | 0.2163 | 5324.0 |
+| Neural network (MLP) | 0.68 | 0.2726 | 0.4841 | 0.2353 | 5612.5 |
+
+**Recommendation (99 words; draft, rewrite in your own words, at most 150 words):**
+
+Serve the Stage 2 logistic regression. On the test set its precision-recall AUC is 0.335 against 0.273 for the network, and its operating cost is INR 5324 against INR 5612 per 1,000 orders, so the network buys no accuracy that pays for its complexity. The logistic regression is interpretable: each coefficient shows how a feature moves cancellation risk, which operations and auditors can check, whereas the network's 4,289 weights cannot be read directly. It is also cheaper to run and retrain, needing no deep-learning runtime. Keep the network as a challenger and revisit it if data or features grow.

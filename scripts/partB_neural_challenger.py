@@ -4,6 +4,7 @@ Built step by step.  Step 1 = tasks 17 and 18 (model, parameter count, loss, opt
 Uses the SAME fitted preprocessing as Stage 2 (loaded from models/cancel_pipeline.joblib).
 RULE: the test set is only used to REPORT figures, never to choose anything.
 """
+import json
 import copy
 import os
 import sys
@@ -191,6 +192,7 @@ logits_fresh = predict_logits(fresh, X_val)
 max_diff = float(np.max(np.abs(logits_best - logits_fresh)))
 assert max_diff < 1e-6, f"reloaded checkpoint differs from the best model (max diff {max_diff})"
 print(f"Checkpoint reload: max |logit difference| on the validation set = {max_diff:.2e} (< 1e-6)")
+
 lr_drops = sum(1 for a, b in zip(history[:-1], history[1:]) if b[3] < a[3])
 report += [
     "## Task 19: training loop\n",
@@ -212,6 +214,89 @@ report += [
     f"(maximum absolute difference {max_diff:.2e}, below 1e-6; asserted in the code).\n",
     "[Write in your own words: what the learning-rate column shows about the scheduler and why "
     "early stopping protects against overfitting.]\n",
+]
+
+# ------------------------------------------------------------- TASK 21
+# Test-set comparison: Stage 2 model versus the network. Each model uses a threshold chosen by
+# COST on non-test predictions: Stage 2 on training out-of-fold predictions (task 14), the network
+# on its validation predictions here. The test set is only used to report.
+COST_FN, COST_FP = 120, 15
+
+
+def cost_per_1000(y_true, flagged):
+    y_true, flagged = np.asarray(y_true), np.asarray(flagged)
+    fn = int(np.sum((y_true == 1) & (~flagged)))
+    fp = int(np.sum((y_true == 0) & flagged))
+    return (COST_FN * fn + COST_FP * fp) / len(y_true) * 1000, fn, fp
+
+
+def best_threshold(y_true, proba):
+    grid = np.round(np.arange(5, 96) / 100, 2)                 # 0.05, 0.06, ..., 0.95
+    costs = [cost_per_1000(y_true, proba >= t)[0] for t in grid]
+    return float(grid[int(np.argmin(costs))])
+
+
+sigmoid = lambda z: 1 / (1 + np.exp(-z))                       # noqa: E731
+nn_threshold = best_threshold(y_val, sigmoid(predict_logits(model, X_val)))   # validation only
+nn_test_proba = sigmoid(predict_logits(model, X_test))
+
+with open("models/cancel_threshold.json", encoding="utf-8") as fh:
+    stage2_info = json.load(fh)
+stage2_threshold = float(stage2_info["threshold"])
+stage2_test_proba = stage2_pipe.predict_proba(test.drop(columns=[TARGET]))[:, 1]
+
+comparison = []
+for label, proba, thr in [("Stage 2: logistic regression", stage2_test_proba, stage2_threshold),
+                          ("Neural network (MLP)", nn_test_proba, nn_threshold)]:
+    flagged = proba >= thr
+    cost, fn, fp = cost_per_1000(y_test, flagged)
+    tp = int(np.sum((y_test == 1) & flagged))
+    precision = tp / (tp + fp) if (tp + fp) else 0.0
+    recall = tp / (tp + fn) if (tp + fn) else 0.0
+    ap = float(average_precision_score(y_test, proba))
+    comparison.append((label, thr, ap, recall, precision, cost))
+    print(f"{label}: threshold {thr:.2f}  test PR-AUC {ap:.4f}  recall {recall:.4f}  "
+          f"precision {precision:.4f}  cost {cost:.1f} INR per 1,000 orders")
+
+(s2_label, s2_thr, s2_ap, s2_rec, s2_prec, s2_cost) = comparison[0]
+(nn_label, nn_thr, nn_ap, nn_rec, nn_prec, nn_cost) = comparison[1]
+nn_wins = nn_cost < s2_cost * 0.97 and nn_ap > s2_ap            # clearly better on both counts
+if nn_wins:
+    recommendation = (
+        f"Serve the neural network. On the test set it has a higher precision-recall AUC "
+        f"({nn_ap:.3f} against {s2_ap:.3f}) and a lower operating cost (INR {nn_cost:.0f} against "
+        f"INR {s2_cost:.0f} per 1,000 orders) at cost-chosen thresholds. The gain comes with a price: "
+        f"its {torch_count:,} weights cannot be read directly, so operations teams lose the simple "
+        f"coefficient explanations of the logistic regression, and it needs a deep-learning runtime "
+        f"and a more careful retraining routine. Because the cost saving is real, serve it, keep the "
+        f"logistic regression as a fallback, and use SHAP to explain individual flags.")
+else:
+    recommendation = (
+        f"Serve the Stage 2 logistic regression. On the test set its precision-recall AUC is "
+        f"{s2_ap:.3f} against {nn_ap:.3f} for the network, and its operating cost is INR {s2_cost:.0f} "
+        f"against INR {nn_cost:.0f} per 1,000 orders, so the network buys no accuracy that pays for its "
+        f"complexity. The logistic regression is interpretable: each coefficient shows how a feature "
+        f"moves cancellation risk, which operations and auditors can check, whereas the network's "
+        f"{torch_count:,} weights cannot be read directly. It is also cheaper to run and retrain, "
+        f"needing no deep-learning runtime. Keep the network as a challenger and revisit it if data "
+        f"or features grow.")
+word_count = len(recommendation.split())
+assert word_count <= 150, f"recommendation has {word_count} words; the limit is 150"
+print(f"Recommendation ({word_count} words): {recommendation}")
+
+report += [
+    "## Task 21: comparison on the test set\n",
+    "Each model uses a decision threshold chosen by cost (INR 120 per missed cancellation, INR 15 per "
+    "unnecessary call) on non-test predictions: the Stage 2 threshold comes from training out-of-fold "
+    "predictions (task 14), the network's from its validation predictions. The test set is used only "
+    "to report.\n",
+    "| Model | Threshold | Test PR-AUC | Recall | Precision | Cost (INR per 1,000 orders) |",
+    "|---|---|---|---|---|---|",
+] + [f"| {l} | {t:.2f} | {a:.4f} | {r:.4f} | {p:.4f} | {c:.1f} |"
+     for l, t, a, r, p, c in comparison] + [
+    "",
+    f"**Recommendation ({word_count} words; draft, rewrite in your own words, at most 150 words):**\n",
+    recommendation + "\n",
 ]
 
 with open("reports/partB_neural_challenger.md", "w", encoding="utf-8") as f:
