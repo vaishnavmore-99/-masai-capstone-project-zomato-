@@ -73,3 +73,28 @@ Evidence for the z-score question: skewness of `order_value_inr` is 10.46 (0.68 
 **Which method to deploy (100 words; draft, rewrite in your own words, at most 120 words):**
 
 Deploy the z-score rule. In my table it has the highest F1 (1.000: 120 of the 120 abnormal baskets found with 0 false alarms), against 0.870 for the IQR rule and 0.975 for the isolation forest, and it needs no contamination setting, whose wrong value cuts the forest's F1 to 0.667. The z-score failure conditions are present here: `order_value_inr` is strongly skewed (skewness 10.46) and the extreme baskets inflate the standard deviation 6.3 times (2721 against 432), lifting the limit to 9183 INR. It still works only because every abnormal basket is above 14264 INR; milder anomalies would be masked.
+
+## Task 5: item-based collaborative filtering
+
+`interactions.csv` holds 19,694 ratings from 3,000 users on 80 restaurants. The user-restaurant matrix has 240,000 cells, so its **sparsity is 0.9179** (91.8% of cells are empty); a user rates 6.6 restaurants on average and a restaurant receives 246 ratings.
+
+**Method.** 20 percent of the ratings were held out at random (seed 42). From the remaining 80 percent the user-restaurant matrix was built and each user's ratings were mean-centred (the user's mean over their training ratings); an unrated entry counts as 0. Item-item cosine similarity was computed between the mean-centred restaurant columns. **Neighbour rule:** to predict user u's rating for restaurant i, take the restaurants u rated in the training data that have positive similarity to i, keep the (at most) 10 with the highest similarity (ties broken by smaller `restaurant_id`), and predict u's mean plus the sum of (similarity times u's centred rating) divided by the sum of the absolute similarities of those neighbours. If u has no neighbour with positive similarity, predict u's mean; if u has no training rating at all, predict the global training mean.
+
+**Test RMSE on the held-out ratings:**
+
+| Predictor | Test RMSE |
+|---|---|
+| (i) Global training mean | 1.1751 |
+| (ii) Item-based collaborative filtering | 1.0055 |
+
+The item-based predictor is lower (1.0055 against 1.1751). [Give one reason grounded in the sparsity figure, in your own words. Draft: although 91.8% of the matrix is empty, each restaurant still has about 246 ratings, so enough users rated both a target restaurant and others to find reliable neighbours, and starting from each user's own mean removes the strong differences between generous and strict raters.]
+
+**Top-5 recommendations after refitting on all ratings** (restaurants the user has not rated anywhere in `interactions.csv`; ordered by predicted rating rounded to 6 decimals, ties broken by smaller `restaurant_id`):
+
+| User | Ratings given | User mean | Top-5 restaurants (predicted rating) |
+|---|---|---|---|
+| 1 | 7 | 2.1429 | 71 (2.4691), 58 (2.3439), 56 (2.2886), 46 (2.2824), 6 (2.2787) |
+| 2 | 6 | 3.0000 | 42 (4.7815), 68 (4.7236), 10 (4.6988), 8 (4.6801), 59 (4.6446) |
+| 3 | 3 | 2.6667 | 1 (4.0000), 11 (4.0000), 12 (4.0000), 13 (4.0000), 14 (4.0000) |
+
+User 3 has only 3 ratings, so many restaurants share the same single positive-similarity neighbour and receive an identical predicted rating (21 restaurants tie at 4.0000); the tie-break rule (smaller `restaurant_id`) then decides the list.

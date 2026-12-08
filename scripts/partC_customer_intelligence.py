@@ -274,3 +274,123 @@ report += [
     "words):**\n",
     deployment + "\n",
 ]
+
+# ============================================================ TASK 5: item-based collaborative filtering
+ratings = pd.read_csv("data/interactions.csv")
+user_ids = np.arange(1, int(ratings["user_id"].max()) + 1)          # all user ids 1..3000 (some rated nothing)
+item_ids = np.sort(ratings["restaurant_id"].unique())                 # ascending, so index order = id order
+n_users, n_items, n_ratings = len(user_ids), len(item_ids), len(ratings)
+sparsity = 1 - n_ratings / (n_users * n_items)
+print(f"Interactions: {n_ratings:,} ratings, {n_users:,} users x {n_items} restaurants; "
+      f"matrix sparsity = {sparsity:.4f}")
+
+u_index = {u: i for i, u in enumerate(user_ids)}
+i_index = {r: j for j, r in enumerate(item_ids)}
+
+
+class ItemBasedCF:
+    """Item-item cosine similarity on mean-centred ratings; prediction rule exactly as in the brief."""
+
+    def fit(self, df):
+        U, I = n_users, n_items
+        R = np.zeros((U, I))                                          # ratings (0 where unrated)
+        rated = np.zeros((U, I), dtype=bool)
+        rows = df["user_id"].map(u_index).to_numpy()
+        cols = df["restaurant_id"].map(i_index).to_numpy()
+        R[rows, cols] = df["rating"].to_numpy()
+        rated[rows, cols] = True
+        counts = rated.sum(axis=1)
+        self.global_mean = float(df["rating"].mean())
+        self.has_ratings = counts > 0
+        self.user_mean = np.where(counts > 0, R.sum(axis=1) / np.maximum(counts, 1), self.global_mean)
+        self.centred = np.where(rated, R - self.user_mean[:, None], 0.0)   # unrated entry counts as 0
+        self.rated = rated
+        norms = np.linalg.norm(self.centred, axis=0)                  # cosine similarity of the columns
+        denom = np.outer(norms, norms)
+        gram = self.centred.T @ self.centred
+        self.sim = np.divide(gram, denom, out=np.zeros_like(gram), where=denom > 0)
+        return self
+
+    def predict(self, u, i):
+        """u = user index, i = restaurant index."""
+        if not self.has_ratings[u]:
+            return self.global_mean                                   # no training rating at all
+        mean_u = self.user_mean[u]
+        cand = np.where(self.rated[u] & (self.sim[i] > 0))[0]         # rated by u, positive similarity
+        cand = cand[cand != i]
+        if len(cand) == 0:
+            return float(mean_u)                                      # no positive-similarity neighbour
+        order = np.lexsort((item_ids[cand], -self.sim[i][cand]))      # highest similarity, ties: smaller id
+        top = cand[order][:10]                                        # at most 10 neighbours
+        s = self.sim[i][top]
+        return float(mean_u + np.sum(s * self.centred[u][top]) / np.sum(np.abs(s)))
+
+
+# Hold out 20 percent of the ratings at random (seed 42); fit on the other 80 percent.
+train_r, test_r = train_test_split(ratings, test_size=0.2, random_state=SEED)
+cf = ItemBasedCF().fit(train_r)
+y_true = test_r["rating"].to_numpy()
+pred_global = np.full(len(test_r), cf.global_mean)
+pred_item = np.array([cf.predict(u_index[u], i_index[r])
+                      for u, r in zip(test_r["user_id"], test_r["restaurant_id"])])
+rmse_global = float(np.sqrt(np.mean((y_true - pred_global) ** 2)))
+rmse_item = float(np.sqrt(np.mean((y_true - pred_item) ** 2)))
+per_user = n_ratings / n_users
+per_item = n_ratings / n_items
+print(f"Train ratings {len(train_r):,}, held-out test ratings {len(test_r):,}; global training mean "
+      f"{cf.global_mean:.4f}")
+print(f"Test RMSE: global-mean predictor {rmse_global:.4f}; item-based predictor {rmse_item:.4f} "
+      f"({'item-based is lower' if rmse_item < rmse_global else 'global mean is lower'})")
+assert rmse_item < rmse_global, "the item-based predictor should beat the global mean"
+
+# Final top-5 lists: refit on ALL ratings; exclude restaurants the user already rated anywhere.
+cf_all = ItemBasedCF().fit(ratings)
+top5, tied_at_top = {}, {}
+for user in (1, 2, 3):
+    u = u_index[user]
+    candidates = [(item_ids[j], round(cf_all.predict(u, j), 6)) for j in range(n_items)
+                  if not cf_all.rated[u, j]]
+    candidates.sort(key=lambda t: (-t[1], t[0]))                      # rating desc, then smaller id
+    top5[user] = candidates[:5]
+    tied_at_top[user] = sum(1 for c in candidates if c[1] == candidates[0][1])
+    n_rated = int(cf_all.rated[u].sum())
+    print(f"User {user} ({n_rated} ratings, mean {cf_all.user_mean[u]:.4f}): top 5 restaurants "
+          + ", ".join(f"{r} ({p:.4f})" for r, p in top5[user]))
+
+report += [
+    "## Task 5: item-based collaborative filtering\n",
+    f"`interactions.csv` holds {n_ratings:,} ratings from {n_users:,} users on {n_items} restaurants. "
+    f"The user-restaurant matrix has {n_users * n_items:,} cells, so its **sparsity is {sparsity:.4f}** "
+    f"({sparsity:.1%} of cells are empty); a user rates {per_user:.1f} restaurants on average and a "
+    f"restaurant receives {per_item:.0f} ratings.\n",
+    "**Method.** 20 percent of the ratings were held out at random (seed 42). From the remaining 80 "
+    "percent the user-restaurant matrix was built and each user's ratings were mean-centred (the user's "
+    "mean over their training ratings); an unrated entry counts as 0. Item-item cosine similarity was "
+    "computed between the mean-centred restaurant columns. **Neighbour rule:** to predict user u's rating "
+    "for restaurant i, take the restaurants u rated in the training data that have positive similarity to "
+    "i, keep the (at most) 10 with the highest similarity (ties broken by smaller `restaurant_id`), and "
+    "predict u's mean plus the sum of (similarity times u's centred rating) divided by the sum of the "
+    "absolute similarities of those neighbours. If u has no neighbour with positive similarity, predict "
+    "u's mean; if u has no training rating at all, predict the global training mean.\n",
+    "**Test RMSE on the held-out ratings:**\n",
+] + md_table(["Predictor", "Test RMSE"],
+             [("(i) Global training mean", f"{rmse_global:.4f}"),
+              ("(ii) Item-based collaborative filtering", f"{rmse_item:.4f}")]) + [
+    "",
+    f"The item-based predictor is lower ({rmse_item:.4f} against {rmse_global:.4f}). [Give one reason "
+    f"grounded in the sparsity figure, in your own words. Draft: although {sparsity:.1%} of the matrix "
+    f"is empty, each restaurant still has about {per_item:.0f} ratings, so enough users rated both a "
+    f"target restaurant and others to find reliable neighbours, and starting from each user's own mean "
+    f"removes the strong differences between generous and strict raters.]\n",
+    "**Top-5 recommendations after refitting on all ratings** (restaurants the user has not rated "
+    "anywhere in `interactions.csv`; ordered by predicted rating rounded to 6 decimals, ties broken by "
+    "smaller `restaurant_id`):\n",
+] + md_table(["User", "Ratings given", "User mean", "Top-5 restaurants (predicted rating)"],
+             [(u, int(cf_all.rated[u_index[u]].sum()), f"{cf_all.user_mean[u_index[u]]:.4f}",
+               ", ".join(f"{r} ({p:.4f})" for r, p in top5[u])) for u in (1, 2, 3)]) + [
+    "",
+    f"User 3 has only {int(cf_all.rated[u_index[3]].sum())} ratings, so many restaurants share the same "
+    f"single positive-similarity neighbour and receive an identical predicted rating "
+    f"({tied_at_top[3]} restaurants tie at {top5[3][0][1]:.4f}); the tie-break rule (smaller "
+    "`restaurant_id`) then decides the list.\n",
+]
