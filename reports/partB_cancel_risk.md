@@ -187,7 +187,7 @@ XGBoost was not the best approach by cross-validated PR-AUC, so it was fitted fo
 
 ## Task 16: saved artefact
 
-- **File:** `models/cancel_pipeline.joblib` (saved with `joblib.dump(..., compress=3)`), 0.004 MB (limit 25 MB).
-- **SHA-256:** `9a992cb49b03c7710759d7feeb81c8b4fa8e2db744fc4a31da937aaa54902cfd`
+- **File:** `models/cancel_pipeline.joblib` (saved with `joblib.dump(..., compress=3)`), 0.003 MB (limit 25 MB).
+- **SHA-256:** `2ce6436ba273e06b3e6f9fee934fc5e1ceea2b17be0f59b2f85febcec686ed47`
 - **Model inside:** (a) Logistic regression, default, fitted on the whole training set; `build_features` is the first pipeline step. Use it with the threshold in `models/cancel_threshold.json`.
 - **Security note:** a `.joblib` file is a pickle and can run code when loaded, so a model file must never be loaded from an untrusted source.
