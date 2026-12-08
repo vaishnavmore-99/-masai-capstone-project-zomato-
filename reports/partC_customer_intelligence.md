@@ -47,3 +47,29 @@ The ratios sum to 1.000000. **3 components** are needed to keep 95 percent of th
 | 2 (Frequent promo-driven regulars) | +1.270 | -1.270 |
 
 **A limitation of PCA for these data (two sentences, rewrite in your own words):** [PCA keeps directions of largest variance, not directions that separate segments, and each component mixes all four columns, so the axes have no direct business meaning. With only four features the two-dimensional view also hides part of the variance, so clusters can overlap in the plot even when they are well separated in the full space.]
+
+## Task 3: anomaly detection with three methods
+
+Cleaned orders: 11,960 (training and test files together; missing numeric values filled with the median). `anomaly_truth.csv` marks 120 abnormal baskets present in these orders. (a) flags an absolute z-score above 3 for `order_value_inr`; (b) flags values outside Q1 - 1.5 IQR and Q3 + 1.5 IQR (fences -584 to 2052 INR); (c) is an isolation forest (contamination 0.01, seed 42, 100 trees) on `items`, `order_value_inr`, `distance_km`, `prep_time_min`, `rider_load`.
+
+| Method | Flagged | True positives | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| (a) z-score on order_value_inr (abs z > 3) | 120 | 120 | 1.0000 | 1.0000 | 1.0000 |
+| (b) IQR rule on order_value_inr (1.5 x IQR) | 156 | 120 | 0.7692 | 1.0000 | 0.8696 |
+| (c) isolation forest (contamination 0.01) | 120 | 117 | 0.9750 | 0.9750 | 0.9750 |
+
+## Task 4: sensitivity and limits
+
+The isolation forest was rerun with three contamination settings (seed 42, same five features):
+
+| Contamination | Flagged | True positives | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| 0.005 | 60 | 60 | 1.0000 | 0.5000 | 0.6667 |
+| 0.01 | 120 | 117 | 0.9750 | 0.9750 | 0.9750 |
+| 0.02 | 240 | 120 | 0.5000 | 1.0000 | 0.6667 |
+
+Evidence for the z-score question: skewness of `order_value_inr` is 10.46 (0.68 after a log transform), and the standard deviation is 2721 with the abnormal baskets but 432 without them.
+
+**Which method to deploy (100 words; draft, rewrite in your own words, at most 120 words):**
+
+Deploy the z-score rule. In my table it has the highest F1 (1.000: 120 of the 120 abnormal baskets found with 0 false alarms), against 0.870 for the IQR rule and 0.975 for the isolation forest, and it needs no contamination setting, whose wrong value cuts the forest's F1 to 0.667. The z-score failure conditions are present here: `order_value_inr` is strongly skewed (skewness 10.46) and the extreme baskets inflate the standard deviation 6.3 times (2721 against 432), lifting the limit to 9183 INR. It still works only because every abnormal basket is above 14264 INR; milder anomalies would be masked.

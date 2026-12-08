@@ -160,3 +160,117 @@ report += [
     "two-dimensional view also hides part of the variance, so clusters can overlap in the plot even "
     "when they are well separated in the full space.]\n",
 ]
+
+# ============================================================ TASK 3: anomaly detection
+# Cleaned orders = training and test together (Part A split files). Missing numeric values are
+# imputed with the median. Truth = the 120 injected abnormal baskets in anomaly_truth.csv.
+orders = pd.concat([pd.read_csv("data/train.csv"), pd.read_csv("data/test.csv")], ignore_index=True)
+NUM_COLS = ["items", "order_value_inr", "distance_km", "prep_time_min", "rider_load"]
+orders[NUM_COLS] = orders[NUM_COLS].fillna(orders[NUM_COLS].median())
+truth_ids = set(pd.read_csv("data/anomaly_truth.csv")["order_id"])
+is_true = orders["order_id"].isin(truth_ids).to_numpy()
+n_true = int(is_true.sum())
+print(f"Cleaned orders: {len(orders):,}; true abnormal baskets present: {n_true} (file lists {len(truth_ids)})")
+
+
+def score_flags(flagged):
+    """Flagged count, true positives, precision, recall and F1 against anomaly_truth.csv."""
+    flagged = np.asarray(flagged, dtype=bool)
+    n_flag = int(flagged.sum())
+    tp = int((flagged & is_true).sum())
+    precision = tp / n_flag if n_flag else 0.0
+    recall = tp / n_true if n_true else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
+    return n_flag, tp, precision, recall, f1
+
+
+value = orders["order_value_inr"]
+z = (value - value.mean()) / value.std(ddof=0)                  # (a) z-score rule, |z| > 3
+flag_z = (z.abs() > 3).to_numpy()
+q1, q3 = value.quantile([0.25, 0.75])                           # (b) IQR rule on order_value_inr
+iqr = q3 - q1
+fence_lo, fence_hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+flag_iqr = ((value < fence_lo) | (value > fence_hi)).to_numpy()
+
+
+def isolation_flags(contamination):
+    forest = IsolationForest(contamination=contamination, random_state=SEED)   # (c) five features
+    return forest.fit_predict(orders[NUM_COLS]) == -1
+
+
+methods = [("(a) z-score on order_value_inr (abs z > 3)", flag_z),
+           ("(b) IQR rule on order_value_inr (1.5 x IQR)", flag_iqr),
+           ("(c) isolation forest (contamination 0.01)", isolation_flags(0.01))]
+method_scores = [(name, *score_flags(flags)) for name, flags in methods]
+print("Method                                        flagged   TP  precision  recall      F1")
+for name, n_flag, tp, p, r, f in method_scores:
+    print(f"{name:<45} {n_flag:>7} {tp:>4}  {p:>9.4f} {r:>7.4f} {f:>7.4f}")
+print(f"z-score upper limit = {value.mean() + 3 * value.std(ddof=0):.0f} INR; "
+      f"IQR fences = [{fence_lo:.0f}, {fence_hi:.0f}] INR")
+
+report += [
+    "## Task 3: anomaly detection with three methods\n",
+    f"Cleaned orders: {len(orders):,} (training and test files together; missing numeric values filled "
+    f"with the median). `anomaly_truth.csv` marks {n_true} abnormal baskets present in these orders. "
+    "(a) flags an absolute z-score above 3 for `order_value_inr`; (b) flags values outside Q1 - 1.5 IQR and Q3 + 1.5 IQR "
+    "(fences "
+    f"{fence_lo:.0f} to {fence_hi:.0f} INR); (c) is an isolation forest (contamination 0.01, seed 42, "
+    "100 trees) on `items`, `order_value_inr`, `distance_km`, `prep_time_min`, `rider_load`.\n",
+] + md_table(["Method", "Flagged", "True positives", "Precision", "Recall", "F1"],
+             [(n, nf, tp, f"{p:.4f}", f"{r:.4f}", f"{f:.4f}") for n, nf, tp, p, r, f in method_scores]) + [""]
+
+# ============================================================ TASK 4: sensitivity and limits
+cont_rows = [(c, *score_flags(isolation_flags(c))) for c in (0.005, 0.01, 0.02)]
+print("Isolation forest sensitivity:  contamination  flagged   TP  precision  recall      F1")
+for c, n_flag, tp, p, r, f in cont_rows:
+    print(f"                               {c:<13} {n_flag:>7} {tp:>4}  {p:>9.4f} {r:>7.4f} {f:>7.4f}")
+
+skew_all = float(skew(value))
+skew_log = float(skew(np.log(value)))
+std_with = float(value.std(ddof=0))
+std_without = float(value[~is_true].std(ddof=0))
+print(f"Skewness of order_value_inr: {skew_all:.2f} (log: {skew_log:.2f}); std with anomalies "
+      f"{std_with:.0f}, without {std_without:.0f} (x{std_with / std_without:.1f})")
+
+best = max(method_scores, key=lambda m: m[-1])                  # highest F1 in the task 3 table
+z_row, iqr_row = method_scores[0], method_scores[1]
+strong_skew = skew_all > 1
+masking = std_with / std_without > 1.5
+print(f"Best method by F1: {best[0]}; strong skew present: {strong_skew}; masking present: {masking}")
+
+min_anomaly = float(value[is_true].min())
+z_limit = float(value.mean() + 3 * value.std(ddof=0))
+if best is z_row:
+    deployment = (
+        f"Deploy the z-score rule. In my table it has the highest F1 ({z_row[-1]:.3f}: {z_row[2]} of the "
+        f"{n_true} abnormal baskets found with {z_row[1] - z_row[2]} false alarms), against "
+        f"{iqr_row[-1]:.3f} for the IQR rule and {method_scores[2][-1]:.3f} for the isolation forest, and it "
+        f"needs no contamination setting, whose wrong value cuts the forest's F1 to "
+        f"{min(r[-1] for r in cont_rows):.3f}. The z-score failure conditions are present here: "
+        f"`order_value_inr` is strongly skewed (skewness {skew_all:.2f}) and the extreme baskets inflate "
+        f"the standard deviation {std_with / std_without:.1f} times ({std_with:.0f} against "
+        f"{std_without:.0f}), lifting the limit to {z_limit:.0f} INR. It still works only because every "
+        f"abnormal basket is above {min_anomaly:.0f} INR; milder anomalies would be masked.")
+else:
+    deployment = (
+        f"Deploy the method with the highest F1 in my table: {best[0]} (F1 {best[-1]:.3f}). The z-score "
+        f"rule reaches {z_row[-1]:.3f}. Its failure conditions are "
+        f"{'present' if (strong_skew or masking) else 'absent'} here: skewness of `order_value_inr` is "
+        f"{skew_all:.2f} and the extremes inflate the standard deviation {std_with / std_without:.1f} times.")
+deploy_words = len(deployment.split())
+assert deploy_words <= 120, f"deployment paragraph has {deploy_words} words; the limit is 120"
+print(f"Deployment paragraph ({deploy_words} words): {deployment}")
+
+report += [
+    "## Task 4: sensitivity and limits\n",
+    "The isolation forest was rerun with three contamination settings (seed 42, same five features):\n",
+] + md_table(["Contamination", "Flagged", "True positives", "Precision", "Recall", "F1"],
+             [(c, nf, tp, f"{p:.4f}", f"{r:.4f}", f"{f:.4f}") for c, nf, tp, p, r, f in cont_rows]) + [
+    "",
+    f"Evidence for the z-score question: skewness of `order_value_inr` is {skew_all:.2f} "
+    f"({skew_log:.2f} after a log transform), and the standard deviation is {std_with:.0f} with the "
+    f"abnormal baskets but {std_without:.0f} without them.\n",
+    f"**Which method to deploy ({deploy_words} words; draft, rewrite in your own words, at most 120 "
+    "words):**\n",
+    deployment + "\n",
+]
