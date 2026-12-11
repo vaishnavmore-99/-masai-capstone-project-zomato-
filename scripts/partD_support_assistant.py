@@ -131,3 +131,58 @@ report += [
        "made the output format more reliable.") + "]\n",
 ]
 
+# ============================================================ TASK 2: retrieval index
+from app.retrieval import COLLECTION, CHROMA_PATH, build_index, recursive_split   # noqa: E402
+
+index = build_index()
+docs = index.docs
+emb = index.embedder
+print(f"Embedding model: {emb.name}; vector dimension {emb.dim} (asserted); "
+      f"all {len(docs)} vectors have unit length within 1e-6 (asserted)")
+
+max_text = max(len(d["text"]) for d in docs)
+max_indexed = max(len(d["indexed"]) for d in docs)
+chunks_text = [len(recursive_split(d["text"], 300)) for d in docs]
+chunks_indexed = [len(recursive_split(d["indexed"], 300)) for d in docs]
+assert all(n == 1 for n in chunks_text + chunks_indexed), "a document was split into several chunks"
+print(f"Longest document: {max_text} characters (policy text alone), {max_indexed} characters "
+      f"(indexed string '<doc_id>: <text>'); a recursive splitter with chunk size 300 gives "
+      f"{sum(chunks_text)} chunks from {len(docs)} documents (text) and {sum(chunks_indexed)} (indexed string)")
+print(f"Chroma collection '{COLLECTION}' in {CHROMA_PATH}/ (cosine distance): count = {index.collection.count()}")
+filtered = index.dense("How do I get a refund?", k=3, where={"category": "RF"})
+print("Metadata-filtered query (category = RF):")
+for h in filtered:
+    print(f"   {h['doc_id']}  distance {h['distance']:.4f}  similarity {h['similarity']:.4f}")
+categories = sorted({d["category"] for d in docs})
+
+report += [
+    "## Task 2: retrieval index\n",
+    f"The corpus is `data/help_center.json` ({len(docs)} policy documents). Each document is indexed as "
+    "the string `\"<doc_id>: <text>\"` (for example "
+    f"`{docs[0]['indexed'][:60]}...`) for every retriever and for the guardrail of task 4, because "
+    "customers quote policy identifiers and the identifier is part of what they search for.\n",
+    f"**Embeddings.** Model: {emb.name}"
+    + (" (the sentence-embedding model could not be loaded, so TF-IDF vectors with cosine similarity "
+       "are the dense stand-in)" if emb.is_fallback else "")
+    + f". The same model embeds documents and queries, with normalised embeddings. Assertions confirm "
+    f"that the vector dimension is {emb.dim} and that every vector has unit length (within 1e-6).\n",
+    "**Chunking.** Longest document length in characters:\n",
+] + md_table(["What is measured", "Longest length (characters)"],
+             [("Policy text alone", max_text), ("Indexed string `<doc_id>: <text>`", max_indexed)]) + [
+    "",
+    f"A recursive character splitter with chunk size 300 leaves all {len(docs)} documents as a single "
+    "chunk, both for the policy text alone and for the indexed string, so one document is one chunk. "
+    "Splitting would only damage these policies: each one is a short, self-contained rule (a condition "
+    "and its consequence), and cutting it in two would separate the condition from the consequence or "
+    "the identifier from its policy.\n",
+    f"**Chroma collection.** `{COLLECTION}`, persisted in `{CHROMA_PATH}/` (listed in `.gitignore`; "
+    "`scripts/partD_build_index.py` rebuilds it with one command), created with cosine distance "
+    "(`configuration={\"hnsw\": {\"space\": \"cosine\"}}`). Metadata per document: `category`, the two "
+    f"letters after `ZPOL-` ({', '.join(categories)}). Chroma returns a distance, and for the cosine "
+    "collection similarity = 1 - distance. **Collection count: "
+    f"{index.collection.count()}.**\n",
+    "**Metadata-filtered query** (`where={\"category\": \"RF\"}`, query \"How do I get a refund?\"), only "
+    "refund policies are searched:\n",
+] + md_table(["Document", "Distance", "Similarity (1 - distance)"],
+             [(h["doc_id"], f"{h['distance']:.4f}", f"{h['similarity']:.4f}") for h in filtered]) + [""]
+

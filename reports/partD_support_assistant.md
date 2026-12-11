@@ -57,3 +57,28 @@ Confusion matrix (rows = true class, columns = predicted class; invalid outputs 
 | account | 0 | 0 | 0 | 0 | 0 | 13 |
 
 **What the few-shot examples changed (one paragraph, rewrite in your own words):** [Draft: the few-shot prompt changed accuracy by +20.0% and the number of invalid outputs by +0. Describe which classes improved or got worse in the confusion matrices and whether the examples made the output format more reliable.]
+
+## Task 2: retrieval index
+
+The corpus is `data/help_center.json` (18 policy documents). Each document is indexed as the string `"<doc_id>: <text>"` (for example `ZPOL-RF-01: Refunds for wrong or missing items are approved ...`) for every retriever and for the guardrail of task 4, because customers quote policy identifiers and the identifier is part of what they search for.
+
+**Embeddings.** Model: all-MiniLM-L6-v2. The same model embeds documents and queries, with normalised embeddings. Assertions confirm that the vector dimension is 384 and that every vector has unit length (within 1e-6).
+
+**Chunking.** Longest document length in characters:
+
+| What is measured | Longest length (characters) |
+|---|---|
+| Policy text alone | 130 |
+| Indexed string `<doc_id>: <text>` | 142 |
+
+A recursive character splitter with chunk size 300 leaves all 18 documents as a single chunk, both for the policy text alone and for the indexed string, so one document is one chunk. Splitting would only damage these policies: each one is a short, self-contained rule (a condition and its consequence), and cutting it in two would separate the condition from the consequence or the identifier from its policy.
+
+**Chroma collection.** `help_center`, persisted in `chroma_store/` (listed in `.gitignore`; `scripts/partD_build_index.py` rebuilds it with one command), created with cosine distance (`configuration={"hnsw": {"space": "cosine"}}`). Metadata per document: `category`, the two letters after `ZPOL-` (AC, DL, GC, PR, PY, QL, RF, RP, SF). Chroma returns a distance, and for the cosine collection similarity = 1 - distance. **Collection count: 18.**
+
+**Metadata-filtered query** (`where={"category": "RF"}`, query "How do I get a refund?"), only refund policies are searched:
+
+| Document | Distance | Similarity (1 - distance) |
+|---|---|---|
+| ZPOL-RF-01 | 0.5312 | 0.4688 |
+| ZPOL-RF-02 | 0.5548 | 0.4452 |
+| ZPOL-RF-03 | 0.5973 | 0.4027 |

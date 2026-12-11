@@ -33,7 +33,9 @@ class Embedder:
             from sentence_transformers import SentenceTransformer
             self.model = SentenceTransformer(EMBED_MODEL)
             self.name, self.is_fallback = EMBED_MODEL, False
-            self.dim = int(self.model.get_sentence_embedding_dimension())
+            get_dim = getattr(self.model, "get_embedding_dimension",
+                              getattr(self.model, "get_sentence_embedding_dimension", None))
+            self.dim = int(get_dim())
         except Exception as exc:
             print(f"[retrieval] embedding model unavailable ({type(exc).__name__}: {exc}); "
                   "using TF-IDF vectors with cosine similarity as the dense stand-in")
@@ -102,10 +104,21 @@ class SupportIndex:
 
 
 def _create_cosine_collection(client):
-    try:                                                                  # newer chromadb versions
-        return client.create_collection(name=COLLECTION, configuration={"hnsw": {"space": "cosine"}})
-    except Exception:                                                     # older versions
+    """Create a collection whose distance space is cosine. Tries the simple metadata form first
+    (works across most chromadb versions); falls back to a configuration object for versions that
+    require it; raises a clear error only if neither works."""
+    last_exc = None
+    try:
         return client.create_collection(name=COLLECTION, metadata={"hnsw:space": "cosine"})
+    except Exception as exc:
+        last_exc = exc
+    try:
+        return client.create_collection(name=COLLECTION, configuration={"hnsw": {"space": "cosine"}})
+    except Exception as exc:
+        last_exc = exc
+    raise RuntimeError(
+        "could not create a cosine-distance Chroma collection with this chromadb version; "
+        f"last error: {last_exc}") from last_exc
 
 
 def build_index(persist_path=CHROMA_PATH):

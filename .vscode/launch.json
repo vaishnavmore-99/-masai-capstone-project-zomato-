@@ -1,14 +1,14 @@
+
 {
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "Python: current file from repo root",
-      "type": "debugpy",
-      "request": "launch",
-      "program": "${file}",
-      "console": "integratedTerminal",
-      "cwd": "${workspaceFolder}",
-      "env": { "PYTHONPATH": "${workspaceFolder}" }
-    }
-  ]
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Python: Part D Support Assistant",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/scripts/partD_support_assistant.py",
+            "console": "integratedTerminal",
+            "python": "${workspaceFolder}/.venv312/Scripts/python.exe"
+        }
+    ]
 }
