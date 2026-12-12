@@ -93,3 +93,13 @@ def _stub_triage(prompt):
 
 
 STUB_HANDLERS.append(("Allowed categories", _stub_triage))
+
+# ---- stub behaviour for grounded RAG answers: return the top context document's text verbatim
+def _stub_rag(prompt):
+    block = prompt.split("Context:\n", 1)[1].split("\n\nQuestion:")[0].strip()
+    first_doc = block.split("\n")[0] if block else ""
+    text = first_doc.split(": ", 1)[1] if ": " in first_doc else first_doc
+    return text if text else "I do not know."
+
+
+STUB_HANDLERS.append(("Answer using the context below", _stub_rag))

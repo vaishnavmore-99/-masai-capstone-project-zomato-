@@ -1,0 +1,10 @@
+[
+  {"question": "Do you deliver to London?", "domain": "near"},
+  {"question": "Can I place a bulk order for a 200-person wedding event?", "domain": "near"},
+  {"question": "Do you offer a vegan-only meal subscription plan?", "domain": "near"},
+  {"question": "Is there a student discount on delivery fees?", "domain": "near"},
+  {"question": "What is the capital of France?", "domain": "far"},
+  {"question": "Can you recommend a good science fiction movie?", "domain": "far"},
+  {"question": "How do I fix a flat tyre on my bicycle?", "domain": "far"},
+  {"question": "What is the weather like today?", "domain": "far"}
+]

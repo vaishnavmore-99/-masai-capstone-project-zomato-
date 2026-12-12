@@ -226,3 +226,39 @@ def build_index(persist_path=CHROMA_PATH):
                    documents=[d["indexed"] for d in docs],
                    metadatas=[{"category": d["category"]} for d in docs])
     return SupportIndex(docs, embedder, collection, vectors)
+
+# ============================================================ TASK 4: grounded answers
+REFUSAL_TEXT = "I don't have information about that. Please contact support."
+
+
+def retrieve_with(retriever_name, index, cross, query, k=3):
+    """Return the top-k document ids using whichever retriever name task 3 found best."""
+    dense_ids = index.dense_rank(query, k=10)
+    if retriever_name.startswith("(a)"):
+        return dense_ids[:k]
+    bm25_ids = index.bm25_rank(query, k=10)
+    if retriever_name.startswith("(b)"):
+        return bm25_ids[:k]
+    hybrid_ids = reciprocal_rank_fusion(dense_ids, bm25_ids, k=60)[:10]
+    if retriever_name.startswith("(c)"):
+        return hybrid_ids[:k]
+    return cross.rerank(query, hybrid_ids, index.by_id)[:k]
+
+
+def dense_top_similarity(index, query):
+    """The top dense cosine similarity for a query (1 - Chroma distance); 0.0 if nothing matches."""
+    hits = index.dense(query, k=1)
+    return float(hits[0]["similarity"]) if hits else 0.0
+
+
+def answer(question, index, cross, llm, prompt_template, retriever_name, threshold):
+    """Grounded RAG answer with the similarity-threshold guardrail.
+    Returns a dict: answer, refused (bool), dense_similarity, context_doc_ids."""
+    sim = dense_top_similarity(index, question)
+    if sim < threshold:
+        return {"answer": REFUSAL_TEXT, "refused": True, "dense_similarity": sim, "context_doc_ids": []}
+    doc_ids = retrieve_with(retriever_name, index, cross, question, k=3)
+    context = "\n".join(index.by_id[d]["indexed"] for d in doc_ids)
+    prompt = prompt_template.replace("{context}", context).replace("{question}", question)
+    raw = llm.generate(prompt, max_new_tokens=120)
+    return {"answer": raw.strip(), "refused": False, "dense_similarity": sim, "context_doc_ids": doc_ids}

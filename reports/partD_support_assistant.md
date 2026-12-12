@@ -120,3 +120,40 @@ Four retrievers were run over all 16 golden questions, each returning its top 10
 **Failure analysis** (1 question(s) with no retriever inside the top 3):
 
 - **'The delivery partner is not picking up calls'** (expected `ZPOL-DL-02`): ranks (a): 5, (b): miss, (c): 10, (d): 6. Shared terms with the expected policy: the. Likely cause: vocabulary mismatch (little or no exact-word overlap with the expected policy, so keyword search struggles). **No retriever fixes this** within the top 3; a query rewrite that uses the policy's own wording, or an alias list mapping the customer's phrasing to the right terms, would help.
+
+## Task 4: grounded answers and a similarity-threshold guardrail
+
+`prompts/rag_answer.txt` is an augmented prompt with a role (policy assistant), the instruction "Answer using the context below. If the answer is not in the context, say you don't know", the retrieved context and the question. `answer(question)` retrieves context with the best retriever from task 3, chosen programmatically by Hit Rate@3 then MRR: **(d) hybrid + cross-encoder**.
+
+`data/oos_questions.json` holds 8 questions of my own that no policy document can answer: 4 near-domain (food-delivery vocabulary, but outside the corpus) and 4 far-domain.
+
+**Guardrail.** If the top dense cosine similarity (1 - distance from the cosine Chroma collection) is below the threshold, `answer()` returns exactly `"I don't have information about that. Please contact support."` without generating.
+
+**Dense top-1 similarity for every question:**
+
+| Golden questions (16) | OOS questions (8) |
+|---|---|
+| 0.309, 0.672, 0.468, 0.453, 0.351, 0.512, 0.474, 0.308, 0.582, 0.334, 0.474, 0.641, 0.437, 0.498, 0.665, 0.683 | 0.379, 0.334, 0.328, 0.329, 0.118, 0.038, 0.096, 0.073 |
+
+**Threshold sweep** (golden-answered share, OOS-refused share, and the combined correct-behaviour rate = (golden questions answered + OOS questions refused) / 24):
+
+| Threshold | Golden answered | OOS refused | Combined rate |
+|---|---|---|---|
+| 0.25 | 1.000 | 0.500 | 0.833 |
+| 0.30 | 1.000 | 0.500 | 0.833 |
+| 0.35 | 0.812 | 0.875 | 0.833 |
+| 0.40 | 0.750 | 1.000 | 0.833 |
+| 0.45 | 0.688 | 1.000 | 0.792 |
+| 0.50 | 0.375 | 1.000 | 0.583 |
+
+**Chosen threshold: 0.25** (highest combined rate, 0.833; ties would be broken by choosing the lower threshold).
+
+**Why too high or too low is harmful (rewrite in your own words):** [A threshold that is too low lets the guardrail pass almost anything through, so out-of-scope questions get an improvised answer instead of a refusal, which risks inventing policy that does not exist. A threshold that is too high refuses genuine policy questions whose wording happens not to match the corpus closely, so customers with a real, answerable question are turned away.]
+
+**Three example calls to `answer()` at the chosen threshold:**
+
+| Kind | Question | Similarity | Outcome | Answer (first 100 characters) |
+|---|---|---|---|---|
+| golden | I never received the paneer roll I paid for, can I get compensated? | 0.309 | answered | Based on the information provided:  1. The restaurant partner pays out a certain amount every Tuesda |
+| near-domain OOS | Do you deliver to London? | 0.379 | answered | I'm sorry, but I do not have enough information from the given context to determine if ZPOL delivers |
+| far-domain OOS | What is the capital of France? | 0.118 | refused | I don't have information about that. Please contact support. |

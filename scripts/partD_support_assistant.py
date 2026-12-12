@@ -303,3 +303,89 @@ report += [
        "wording, or an alias list mapping the customer's phrasing to the right terms, would help.")
     for a in analyses
 ] + [""]
+
+# ============================================================ TASK 4: grounded answers + threshold guardrail
+from app.retrieval import REFUSAL_TEXT, answer, dense_top_similarity  # noqa: E402
+from app.triage import load_prompt as _load_prompt  # noqa: E402
+
+with open("data/oos_questions.json", encoding="utf-8") as fh:
+    oos_questions = json.load(fh)
+n_near = sum(1 for q in oos_questions if q["domain"] == "near")
+n_far = sum(1 for q in oos_questions if q["domain"] == "far")
+assert len(oos_questions) == 8 and n_near >= 3 and n_far >= 3, "need 8 OOS questions, >=3 near, >=3 far"
+print(f"Out-of-scope questions: {len(oos_questions)} ({n_near} near-domain, {n_far} far-domain)")
+
+rag_prompt = _load_prompt("prompts/rag_answer.txt")
+assert "{context}" in rag_prompt and "{question}" in rag_prompt, "rag_answer.txt missing placeholders"
+assert "policy assistant" in rag_prompt and "Answer using the context below" in rag_prompt, \
+    "rag_answer.txt missing the role or the instruction"
+
+# "Best retriever from task 3": chosen programmatically by Hit Rate@3, tie-broken by MRR.
+best_retriever = max(metrics, key=lambda n: (metrics[n][0], metrics[n][1]))
+print(f"Best retriever from task 3 (by Hit Rate@3, then MRR): {best_retriever} "
+      f"(Hit Rate@3={metrics[best_retriever][0]:.3f}, MRR={metrics[best_retriever][1]:.3f})")
+
+golden_sims = [dense_top_similarity(index, g["question"]) for g in golden]
+oos_sims = [dense_top_similarity(index, q["question"]) for q in oos_questions]
+print("Dense top-1 similarity, golden questions:  " + ", ".join(f"{s:.3f}" for s in golden_sims))
+print("Dense top-1 similarity, OOS questions:     " + ", ".join(f"{s:.3f}" for s in oos_sims))
+
+THRESHOLDS = [0.25, 0.30, 0.35, 0.40, 0.45, 0.50]
+sweep_rows = []
+for t in THRESHOLDS:
+    golden_answered = sum(1 for s in golden_sims if s >= t)
+    oos_refused = sum(1 for s in oos_sims if s < t)
+    combined = (golden_answered + oos_refused) / (len(golden_sims) + len(oos_sims))
+    sweep_rows.append((t, golden_answered / len(golden_sims), oos_refused / len(oos_sims), combined))
+
+print(f"{'threshold':>9}  {'golden answered':>15}  {'oos refused':>11}  {'combined rate':>13}")
+for t, ga, orr, c in sweep_rows:
+    print(f"{t:>9.2f}  {ga:>15.3f}  {orr:>11.3f}  {c:>13.3f}")
+
+best_t = max(sweep_rows, key=lambda r: (r[3], -r[0]))[0]          # highest combined; ties -> lower threshold
+best_row = next(r for r in sweep_rows if r[0] == best_t)
+print(f"Chosen threshold: {best_t:.2f} (combined correct-behaviour rate {best_row[3]:.3f})")
+
+# Demonstrate answer() on three example questions at the chosen threshold.
+demo_examples = [("golden", golden[0]["question"]), ("near-domain OOS", oos_questions[0]["question"]),
+                 ("far-domain OOS", oos_questions[n_near]["question"])]
+demo_results = []
+for kind, q in demo_examples:
+    res = answer(q, index, cross, llm, rag_prompt, best_retriever, best_t)
+    demo_results.append((kind, q, res))
+    print(f"[{kind}] {q!r} -> similarity {res['dense_similarity']:.3f}, "
+          f"{'REFUSED' if res['refused'] else 'answered'}: {res['answer'][:100]!r}")
+
+report += [
+    "## Task 4: grounded answers and a similarity-threshold guardrail\n",
+    "`prompts/rag_answer.txt` is an augmented prompt with a role (policy assistant), the instruction "
+    "\"Answer using the context below. If the answer is not in the context, say you don't know\", the "
+    "retrieved context and the question. `answer(question)` retrieves context with the best retriever "
+    f"from task 3, chosen programmatically by Hit Rate@3 then MRR: **{best_retriever}**.\n",
+    f"`data/oos_questions.json` holds {len(oos_questions)} questions of my own that no policy document "
+    f"can answer: {n_near} near-domain (food-delivery vocabulary, but outside the corpus) and {n_far} "
+    "far-domain.\n",
+    "**Guardrail.** If the top dense cosine similarity (1 - distance from the cosine Chroma collection) "
+    f"is below the threshold, `answer()` returns exactly `\"{REFUSAL_TEXT}\"` without generating.\n",
+    "**Dense top-1 similarity for every question:**\n",
+    "| Golden questions (16) | OOS questions (8) |",
+    "|---|---|",
+    f"| {', '.join(f'{s:.3f}' for s in golden_sims)} | {', '.join(f'{s:.3f}' for s in oos_sims)} |\n",
+    "**Threshold sweep** (golden-answered share, OOS-refused share, and the combined correct-behaviour "
+    "rate = (golden questions answered + OOS questions refused) / 24):\n",
+    "| Threshold | Golden answered | OOS refused | Combined rate |",
+    "|---|---|---|---|",
+] + [f"| {t:.2f} | {ga:.3f} | {orr:.3f} | {c:.3f} |" for t, ga, orr, c in sweep_rows] + [
+    "",
+    f"**Chosen threshold: {best_t:.2f}** (highest combined rate, {best_row[3]:.3f}; ties would be broken "
+    "by choosing the lower threshold).\n",
+    "**Why too high or too low is harmful (rewrite in your own words):** [A threshold that is too low "
+    "lets the guardrail pass almost anything through, so out-of-scope questions get an improvised answer "
+    "instead of a refusal, which risks inventing policy that does not exist. A threshold that is too "
+    "high refuses genuine policy questions whose wording happens not to match the corpus closely, so "
+    "customers with a real, answerable question are turned away.]\n",
+    "**Three example calls to `answer()` at the chosen threshold:**\n",
+    "| Kind | Question | Similarity | Outcome | Answer (first 100 characters) |",
+    "|---|---|---|---|---|",
+] + [f"| {kind} | {q} | {res['dense_similarity']:.3f} | {'refused' if res['refused'] else 'answered'} | "
+     f"{res['answer'][:100].replace(chr(10), ' ')} |" for kind, q, res in demo_results] + [""]
