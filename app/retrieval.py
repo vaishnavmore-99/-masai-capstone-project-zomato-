@@ -7,6 +7,9 @@ vectors with cosine similarity are the dense stand-in (the embedder's name says 
 """
 import json
 import os
+import math
+import re
+from collections import Counter
 
 import numpy as np
 
@@ -86,6 +89,16 @@ class SupportIndex:
     def __init__(self, docs, embedder, collection, vectors):
         self.docs, self.embedder, self.collection, self.vectors = docs, embedder, collection, vectors
         self.by_id = {d["doc_id"]: d for d in docs}
+        self.bm25 = BM25([tokenize(d["indexed"]) for d in docs])   # indexed string: id + text
+
+    def bm25_rank(self, query, k=10):
+        """Top-k document ids by BM25 score (ties broken by the original document order)."""
+        scores = self.bm25.scores(tokenize(query))
+        order = np.argsort(-scores, kind="stable")[:k]
+        return [self.docs[i]["doc_id"] for i in order]
+
+    def dense_rank(self, query, k=10):
+        return [h["doc_id"] for h in self.dense(query, k=k)]
 
     def dense(self, query, k=10, where=None):
         """Top-k documents by cosine similarity (similarity = 1 - Chroma distance)."""
@@ -120,6 +133,80 @@ def _create_cosine_collection(client):
         "could not create a cosine-distance Chroma collection with this chromadb version; "
         f"last error: {last_exc}") from last_exc
 
+# ============================================================ TASK 3: four retrievers
+
+def tokenize(text):
+    """Letters-and-digits tokeniser: splits on anything that is not a letter or a digit, so
+    'ZPOL-GC-04' becomes ['zpol', 'gc', '04'] (a whitespace split would keep it as one token that
+    no query matches)."""
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+class BM25:
+    """Own implementation (term frequency, inverse document frequency, length normalisation),
+    the Okapi BM25 formula with k1=1.5, b=0.75."""
+
+    def __init__(self, token_lists, k1=1.5, b=0.75):
+        self.token_lists = token_lists
+        self.N = len(token_lists)
+        self.doc_len = [len(t) for t in token_lists]
+        self.avgdl = sum(self.doc_len) / self.N
+        self.tf = [Counter(t) for t in token_lists]
+        df = Counter()
+        for toks in token_lists:
+            df.update(set(toks))
+        self.idf = {term: math.log((self.N - n + 0.5) / (n + 0.5) + 1) for term, n in df.items()}
+        self.k1, self.b = k1, b
+
+    def scores(self, query_tokens):
+        out = np.zeros(self.N)
+        for term in query_tokens:
+            idf = self.idf.get(term)
+            if idf is None:
+                continue
+            for i in range(self.N):
+                f = self.tf[i].get(term, 0)
+                if f == 0:
+                    continue
+                denom = f + self.k1 * (1 - self.b + self.b * self.doc_len[i] / self.avgdl)
+                out[i] += idf * f * (self.k1 + 1) / denom
+        return out
+
+
+class CrossEncoderReranker:
+    """Cross-encoder re-ranker for hybrid retrieval, with the fallback the brief allows: if no
+    cross-encoder can be run, row (d) is reported identical to row (c)."""
+    CROSS_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+    def __init__(self):
+        try:
+            if os.environ.get("PARTD_FORCE_NO_CROSSENCODER") == "1":
+                raise RuntimeError("forced by PARTD_FORCE_NO_CROSSENCODER")
+            from sentence_transformers import CrossEncoder
+            self.model = CrossEncoder(self.CROSS_MODEL)
+            self.name, self.is_fallback = self.CROSS_MODEL, False
+        except Exception as exc:
+            print(f"[retrieval] cross-encoder unavailable ({type(exc).__name__}: {exc}); "
+                  "row (d) will be reported identical to row (c)")
+            self.model, self.name, self.is_fallback = None, "none (row (d) = row (c))", True
+
+    def rerank(self, query, doc_ids, by_id):
+        """Re-order doc_ids by the cross-encoder score of (query, indexed text)."""
+        if self.is_fallback or not doc_ids:
+            return list(doc_ids)
+        pairs = [(query, by_id[d]["indexed"]) for d in doc_ids]
+        scores = np.asarray(self.model.predict(pairs), dtype=float)
+        return [doc_ids[i] for i in np.argsort(-scores)]
+
+
+def reciprocal_rank_fusion(dense_ids, bm25_ids, k=60):
+    """RRF score = 1/(k + rank) per list (1-indexed), summed over whichever lists a document is
+    in; a document absent from a list contributes nothing from that list."""
+    scores = {}
+    for ranked in (dense_ids, bm25_ids):
+        for rank, doc_id in enumerate(ranked, start=1):
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)
+    return [doc_id for doc_id, _ in sorted(scores.items(), key=lambda kv: -kv[1])]
 
 def build_index(persist_path=CHROMA_PATH):
     """Rebuild the persisted collection from data/help_center.json (one command, deterministic)."""

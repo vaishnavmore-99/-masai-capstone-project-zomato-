@@ -7,6 +7,7 @@ import atexit
 import os
 import re
 import sys
+import json
 
 import numpy as np
 import pandas as pd
@@ -186,3 +187,119 @@ report += [
 ] + md_table(["Document", "Distance", "Similarity (1 - distance)"],
              [(h["doc_id"], f"{h['distance']:.4f}", f"{h['similarity']:.4f}") for h in filtered]) + [""]
 
+
+# ============================================================ TASK 3: four retrievers over the golden set
+from app.retrieval import CrossEncoderReranker, reciprocal_rank_fusion, tokenize  # noqa: E402
+
+with open("data/golden_set.json", encoding="utf-8") as fh:
+    golden = json.load(fh)
+print(f"Golden questions: {len(golden)}")
+
+cross = CrossEncoderReranker()
+print(f"Cross-encoder: {cross.name}")
+
+RETRIEVERS = ["(a) dense", "(b) BM25", "(c) hybrid (RRF, k=60)", "(d) hybrid + cross-encoder"]
+
+
+def rank_of(doc_id, ranked_ids):
+    """1-indexed rank of doc_id in ranked_ids, or None ('miss') if it is outside the top 10."""
+    return ranked_ids.index(doc_id) + 1 if doc_id in ranked_ids else None
+
+
+rows = []                       # one row per golden question: {question, expected, ranks: {retriever: rank}}
+for item in golden:
+    q, expected = item["question"], item["expected_doc_id"]
+    dense_ids = index.dense_rank(q, k=10)
+    bm25_ids = index.bm25_rank(q, k=10)
+    hybrid_ids = reciprocal_rank_fusion(dense_ids, bm25_ids, k=60)[:10]
+    cross_ids = cross.rerank(q, hybrid_ids, index.by_id)
+    ranked = {RETRIEVERS[0]: dense_ids, RETRIEVERS[1]: bm25_ids,
+              RETRIEVERS[2]: hybrid_ids, RETRIEVERS[3]: cross_ids}
+    ranks = {name: rank_of(expected, ids) for name, ids in ranked.items()}
+    rows.append({"question": q, "expected": expected, "ranks": ranks, "ranked": ranked})
+
+print(f"{'question':<60} {'expected':<12}" + "".join(f"{r.split(')')[0]+')':>10}" for r in RETRIEVERS))
+for row in rows:
+    cells = "".join(f"{(row['ranks'][r] if row['ranks'][r] else 'miss'):>10}" for r in RETRIEVERS)
+    print(f"{row['question'][:58]:<60} {row['expected']:<12}{cells}")
+
+
+def hit_rate_at_3(name):
+    return sum(1 for r in rows if r["ranks"][name] is not None and r["ranks"][name] <= 3) / len(rows)
+
+
+def mrr(name):
+    return sum((1.0 / r["ranks"][name]) if r["ranks"][name] else 0.0 for r in rows) / len(rows)
+
+
+metrics = {name: (hit_rate_at_3(name), mrr(name)) for name in RETRIEVERS}
+print("Retriever                        Hit Rate@3   MRR")
+for name, (hr, m) in metrics.items():
+    print(f"{name:<32}  {hr:.3f}      {m:.3f}")
+
+# ---- failure analysis: questions no retriever places inside the top 3; else the two hardest.
+def badness(row):
+    return max(row["ranks"][r] if row["ranks"][r] else 11 for r in RETRIEVERS)
+
+
+no_top3 = [r for r in rows if all(r["ranks"][n] is None or r["ranks"][n] > 3 for n in RETRIEVERS)]
+chosen = no_top3 if no_top3 else sorted(rows, key=badness, reverse=True)[:2]
+print(f"Questions with no retriever inside the top 3: {len(no_top3)}; analysing "
+      f"{'that' if len(chosen) == 1 else 'these'} {len(chosen)} question(s)"
+      + ("" if no_top3 else " (the two hardest, by worst retriever rank)"))
+
+analyses = []
+for row in chosen:
+    q, expected = row["question"], row["expected"]
+    expected_terms = set(tokenize(index.by_id[expected]["indexed"]))
+    query_terms = set(tokenize(q))
+    overlap = query_terms & expected_terms
+    dense_r = row["ranks"]["(a) dense"]
+    bm25_r = row["ranks"]["(b) BM25"]
+    # heuristic: BM25 much worse than dense -> vocabulary mismatch (no shared words, needs meaning);
+    # dense much worse than BM25 (or no exact-term overlap at all) -> a missing exact term/keyword cue.
+    bm25_rank_num = bm25_r if bm25_r else 11
+    dense_rank_num = dense_r if dense_r else 11
+    cause = ("vocabulary mismatch (little or no exact-word overlap with the expected policy, so "
+             "keyword search struggles)" if bm25_rank_num > dense_rank_num
+             else "a missing exact term (the query lacks a distinctive word or identifier the "
+             "expected policy uses, so semantic search alone ranks it low)")
+    fixer = next((n for n in RETRIEVERS if row["ranks"][n] is not None and row["ranks"][n] <= 3), None)
+    analyses.append(dict(question=q, expected=expected, ranks=row["ranks"], overlap=sorted(overlap),
+                         cause=cause, fixer=fixer))
+    print(f"  Q: {q!r}  expected {expected}  ranks {row['ranks']}  shared terms {sorted(overlap)}  "
+          f"fixed by: {fixer or 'none'}")
+
+report += [
+    "## Task 3: retrieval strategies and measurement\n",
+    f"Four retrievers were run over all {len(golden)} golden questions, each returning its top 10 "
+    "documents: (a) dense (cosine similarity on the embeddings of task 2); (b) BM25 keyword retrieval "
+    "(own implementation: term frequency, inverse document frequency, length normalisation, "
+    "k1=1.5, b=0.75) over tokens from a letters-and-digits regular expression, so `ZPOL-GC-04` becomes "
+    "`zpol`, `gc`, `04`; (c) hybrid, reciprocal rank fusion of the two rankings with k=60; (d) the "
+    f"hybrid ranking re-ordered by a cross-encoder ({cross.name}).\n",
+    "**Rank table** (the rank at which `expected_doc_id` appears in each retriever's top 10, or "
+    "\"miss\" if it is absent):\n",
+    "| Question | Expected | (a) dense | (b) BM25 | (c) hybrid | (d) hybrid+cross |",
+    "|---|---|---|---|---|---|",
+] + [f"| {r['question']} | {r['expected']} | " +
+     " | ".join(str(r['ranks'][n]) if r['ranks'][n] else "miss" for n in RETRIEVERS) + " |"
+     for r in rows] + [
+    "",
+    "**Hit Rate@3 and Mean Reciprocal Rank, computed from the table above:**\n",
+    "| Retriever | Hit Rate@3 | MRR |",
+    "|---|---|---|",
+] + [f"| {name} | {metrics[name][0]:.3f} | {metrics[name][1]:.3f} |" for name in RETRIEVERS] + [
+    "",
+    f"**Failure analysis** ({len(no_top3)} question(s) with no retriever inside the top 3"
+    + ("; analysing the two hardest instead" if not no_top3 else "") + "):\n",
+] + [
+    f"- **{a['question']!r}** (expected `{a['expected']}`): ranks "
+    + ", ".join(f"{n.split(')')[0]+')'}: {a['ranks'][n] or 'miss'}" for n in RETRIEVERS)
+    + f". Shared terms with the expected policy: {', '.join(a['overlap']) or 'none'}. "
+    f"Likely cause: {a['cause']}. "
+    + (f"Fixed by **{a['fixer']}** (ranks it in the top 3)." if a['fixer']
+       else "**No retriever fixes this** within the top 3; a query rewrite that uses the policy's own "
+       "wording, or an alias list mapping the customer's phrasing to the right terms, would help.")
+    for a in analyses
+] + [""]
