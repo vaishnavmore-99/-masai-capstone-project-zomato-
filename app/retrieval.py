@@ -117,14 +117,13 @@ class SupportIndex:
 
 
 def _create_cosine_collection(client):
-    """Create a collection whose distance space is cosine. Tries the simple metadata form first
-    (works across most chromadb versions); falls back to a configuration object for versions that
-    require it; raises a clear error only if neither works."""
-    last_exc = None
+    """chromadb 0.6.x: cosine distance is set via metadata={"hnsw:space": "cosine"}."""
     try:
-        return client.create_collection(name=COLLECTION, metadata={"hnsw:space": "cosine"})
+    
+     return client.create_collection(name=COLLECTION, metadata={"hnsw:space": "cosine"})
+    
     except Exception as exc:
-        last_exc = exc
+     last_exc = exc
     try:
         return client.create_collection(name=COLLECTION, configuration={"hnsw": {"space": "cosine"}})
     except Exception as exc:
