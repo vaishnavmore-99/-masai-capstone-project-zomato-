@@ -1,0 +1,11 @@
+venv/
+.venv/
+.venv312/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+chroma_store/
+logs/
+.pytest_cache/
+*.md

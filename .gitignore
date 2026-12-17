@@ -1,4 +1,9 @@
 venv/
-__pycache__/
-chroma_store/
+.venv/
 .venv312/
+__pycache__/
+*.pyc
+data/data/
+chroma_store/
+logs/predictions.jsonl
+.pytest_cache/

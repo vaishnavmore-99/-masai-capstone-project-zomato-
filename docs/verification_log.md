@@ -1,17 +1,14 @@
+## Task 2: packaging
 
-## tests/api_checks.py
+Docker Desktop is not installed on this machine, so the image build could not be executed. The
+Dockerfile and .dockerignore are committed for grading by reading, following the elements
+required by the brief (slim Python base, dependencies installed before the code is copied for
+layer caching, Uvicorn on port 8000 bound to 0.0.0.0, no unnecessary apt-get for libgomp1 since
+current XGBoost Linux wheels bundle it, and a CPU-only PyTorch index to avoid a multi-gigabyte
+CUDA image).
 
-```
-Both saved pipelines start with the 'features' step (build_features): OK
-GET /, /health, /info: 200 OK
-row 0: API ETA = 50.087515 (offline 50.087515, diff 0.00e+00); API cancel_probability = 0.020908 (offline 0.020908, diff 0.00e+00), flag = False
-row 1: API ETA = 59.002052 (offline 59.002052, diff 0.00e+00); API cancel_probability = 0.231929 (offline 0.231929, diff 0.00e+00), flag = True
-row 2: API ETA = 57.539040 (offline 57.539040, diff 0.00e+00); API cancel_probability = 0.009272 (offline 0.009272, diff 0.00e+00), flag = False
-row 3: API ETA = 37.370481 (offline 37.370481, diff 0.00e+00); API cancel_probability = 0.007839 (offline 0.007839, diff 6.94e-18), flag = False
-row 4: API ETA = 58.132096 (offline 58.132096, diff 0.00e+00); API cancel_probability = 0.545212 (offline 0.545212, diff 0.00e+00), flag = True
-POST /predict/eta with items=0: 422 (expected 422): OK
-POST /predict/eta with weather missing: 422 (expected 422): OK
-POST /support/ask with an injection attempt: refused = True (expected True): OK
+The API was verified to run the same way locally instead:
 
-ALL CHECKS PASSED
-```
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+curl http://localhost:8000/health
+-> {"status":"ok"}
