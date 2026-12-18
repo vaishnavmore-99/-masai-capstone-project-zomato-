@@ -7,7 +7,6 @@ the offline models: nothing about feature engineering is re-implemented for serv
 """
 import hashlib
 import json
-import logging
 import os
 import sys
 import time
@@ -28,6 +27,7 @@ from app.retrieval import answer as rag_answer  # noqa: E402
 from app.triage import load_prompt  # noqa: E402
 from guardrails.input_guard import combined_check  # noqa: E402
 from guardrails.output_guard import output_guard  # noqa: E402
+from mlops.monitoring import log_prediction, monitor  # noqa: E402
 
 # Chosen in Part D: task 3 compared four retrievers by Hit Rate@3 / MRR, task 4 swept the
 # similarity threshold. Both are training-time decisions (see reports/partD_support_assistant.md),
@@ -39,8 +39,6 @@ ETA_MODEL_PATH = "models/eta_pipeline.joblib"
 CANCEL_MODEL_PATH = "models/cancel_pipeline.joblib"
 CANCEL_THRESHOLD_PATH = "models/cancel_threshold.json"
 REFUSAL_FOR_INJECTION = "I can't help with that request."
-
-log = logging.getLogger("prediction_log")
 
 
 def _file_hash(path):
@@ -130,11 +128,14 @@ def info():
     }
 
 
-def _log_prediction(endpoint, model_version, prediction):
-    """One JSON line per request: timestamp, model version, endpoint, prediction. Never the raw
-    request body or any personal data."""
-    log.info(json.dumps({"timestamp": time.time(), "endpoint": endpoint,
-                         "model_version": model_version, "prediction": prediction}))
+@app.get("/metrics")
+def metrics():
+    return {
+        "total_predictions": monitor.total_predictions,
+        "total_errors": monitor.total_errors,
+        "cancel_flag_share_last_100": monitor.cancel_flag_share,
+        "latency_ms_percentiles": monitor.percentiles(),
+    }
 
 
 @app.post("/predict/eta", response_model=ETAResponse)
@@ -143,14 +144,14 @@ def predict_eta(order: OrderFeatures):
     try:
         row = pd.DataFrame([order.model_dump()])
         pred = float(app.state.eta_pipeline.predict(row)[0])
-        app.state.total_predictions += 1
-        _log_prediction("/predict/eta", app.state.eta_version, pred)
+        monitor.record_prediction()
+        log_prediction("/predict/eta", app.state.eta_version, pred)
         return ETAResponse(eta_minutes=pred, model_version=app.state.eta_version)
     except Exception:
-        app.state.total_errors += 1
+        monitor.record_error()
         raise
     finally:
-        app.state.last_latency_ms = (time.perf_counter() - start) * 1000
+        monitor.record_latency((time.perf_counter() - start) * 1000)
 
 
 @app.post("/predict/cancel-risk", response_model=CancelResponse)
@@ -161,16 +162,16 @@ def predict_cancel_risk(order: OrderFeatures):
         proba = float(app.state.cancel_pipeline.predict_proba(row)[:, 1][0])
         threshold = app.state.cancel_threshold
         flag = proba >= threshold
-        app.state.recent_flags = (app.state.recent_flags + [flag])[-100:]
-        app.state.total_predictions += 1
-        _log_prediction("/predict/cancel-risk", app.state.cancel_version, proba)
+        monitor.record_cancel_flag(flag)
+        monitor.record_prediction()
+        log_prediction("/predict/cancel-risk", app.state.cancel_version, proba)
         return CancelResponse(cancel_probability=proba, flag=flag, threshold=threshold,
                               model_version=app.state.cancel_version)
     except Exception:
-        app.state.total_errors += 1
+        monitor.record_error()
         raise
     finally:
-        app.state.last_latency_ms = (time.perf_counter() - start) * 1000
+        monitor.record_latency((time.perf_counter() - start) * 1000)
 
 
 @app.post("/support/ask", response_model=SupportResponse)

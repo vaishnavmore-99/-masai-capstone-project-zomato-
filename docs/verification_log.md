@@ -13,3 +13,19 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 Invoke-RestMethod http://localhost:8000/health
 -> status: ok
 
+\## Task 4: structured logging and metrics
+
+
+
+total\_predictions = 200, total\_errors = 0
+
+cancel\_flag\_share (last 100) = 0.110
+
+Latency (ms): P50 = 11.717, P95 = 25.330, P99 = 49.766
+
+
+
+20 sample log lines from logs/predictions.jsonl:
+
+\[paste the 20 lines from your output above]
+
