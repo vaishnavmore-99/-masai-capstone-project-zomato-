@@ -13,6 +13,24 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 Invoke-RestMethod http://localhost:8000/health
 -> status: ok
 
+\## Task 3: release gates
+
+
+
+\### Passing run
+
+
+
+\[paste your full passing-run output here, from "======" to "exit code: 0"]
+
+
+
+\### Deliberately failing run (--break-constant-feature)
+
+
+
+\[paste your full failing-run output here, from "--break-constant-feature:" to "exit code: 1"]
+
 \## Task 4: structured logging and metrics
 
 
@@ -28,4 +46,12 @@ Latency (ms): P50 = 11.717, P95 = 25.330, P99 = 49.766
 20 sample log lines from logs/predictions.jsonl:
 
 \[paste the 20 lines from your output above]
+
+
+
+\## Task 5: drift detection
+
+
+
+\[paste your full output above, both tables plus the retraining rule]
 
