@@ -39,3 +39,86 @@ Every prediction request writes one JSON line to `logs/predictions.jsonl` (gitig
 {"timestamp": 1797598217.4408376, "endpoint": "/predict/cancel-risk", "model_version": "2ce6436ba273", "prediction": 0.014657004903736597}
 {"timestamp": 1797598217.4594076, "endpoint": "/predict/eta", "model_version": "2b9775a06b84", "prediction": 44.320229758367155}
 ```
+# Part E: serving, MLOps and responsible AI
+
+## Task 6(i): fairness
+
+At the chosen cancel-risk threshold (0.10), per city on the test set:
+
+| City | Orders | Selection rate | TPR | FPR | Precision |
+|---|---|---|---|---|---|
+| Bengaluru | 518 | 0.1795 | 0.5152 | 0.1567 | 0.1828 |
+| Delhi | 450 | 0.1489 | 0.5600 | 0.1247 | 0.2090 |
+| Hyderabad | 426 | 0.1761 | 0.6552 | 0.1411 | 0.2533 |
+| Mumbai | 525 | 0.2210 | 0.6552 | 0.1956 | 0.1638 |
+| Pune | 473 | 0.1670 | 0.5854 | 0.1273 | 0.3038 |
+
+- **Demographic parity difference** (largest minus smallest selection rate across cities): **0.0721**.
+- **Equal-opportunity difference** (largest minus smallest true-positive rate): **0.1400**.
+- **Selection ratio** (smallest selection rate divided by largest): **0.6739** (flagged, below the 0.80 rule of thumb).
+
+**Honest interpretation (rewrite in your own words):** [State plainly which city has the highest and lowest selection rate and whether that gap tracks a real difference in cancellation behaviour (compare selection rate with each city's actual cancellation rate) or looks like the model treating equally-risky orders differently by city. Note that a small demographic parity difference does not guarantee fairness if the underlying true cancellation rates genuinely differ by city: forcing equal selection rates across cities with different true risk would itself be a trade-off (it would lower precision in high-risk cities and lower recall in low-risk ones).]
+
+**One mitigation and its trade-off:** [for example: apply a city-specific threshold chosen so each city's selection rate is closer to the overall rate, rather than one global threshold; trade-off: this raises the false-positive rate in some cities to equalise selection rate, which means more unnecessary confirmation calls there, and it requires justifying to customers why the same risk score leads to different actions in different cities.]
+# Part E: serving, MLOps and responsible AI
+
+## Task 6(i): fairness
+
+At the chosen cancel-risk threshold (0.10), per city on the test set:
+
+| City | Orders | Selection rate | TPR | FPR | Precision |
+|---|---|---|---|---|---|
+| Bengaluru | 518 | 0.1795 | 0.5152 | 0.1567 | 0.1828 |
+| Delhi | 450 | 0.1489 | 0.5600 | 0.1247 | 0.2090 |
+| Hyderabad | 426 | 0.1761 | 0.6552 | 0.1411 | 0.2533 |
+| Mumbai | 525 | 0.2210 | 0.6552 | 0.1956 | 0.1638 |
+| Pune | 473 | 0.1670 | 0.5854 | 0.1273 | 0.3038 |
+
+- **Demographic parity difference** (largest minus smallest selection rate across cities): **0.0721**.
+- **Equal-opportunity difference** (largest minus smallest true-positive rate): **0.1400**.
+- **Selection ratio** (smallest selection rate divided by largest): **0.6739** (flagged, below the 0.80 rule of thumb).
+
+**Honest interpretation (rewrite in your own words):** [State plainly which city has the highest and lowest selection rate and whether that gap tracks a real difference in cancellation behaviour (compare selection rate with each city's actual cancellation rate) or looks like the model treating equally-risky orders differently by city. Note that a small demographic parity difference does not guarantee fairness if the underlying true cancellation rates genuinely differ by city: forcing equal selection rates across cities with different true risk would itself be a trade-off (it would lower precision in high-risk cities and lower recall in low-risk ones).]
+
+**One mitigation and its trade-off:** [for example: apply a city-specific threshold chosen so each city's selection rate is closer to the overall rate, rather than one global threshold; trade-off: this raises the false-positive rate in some cities to equalise selection rate, which means more unnecessary confirmation calls there, and it requires justifying to customers why the same risk score leads to different actions in different cities.]
+
+## Task 6(iv): human oversight
+
+Bands are derived from the Part B Stage 2 cost sweep: the chosen cost-optimal threshold (0.10) is where action begins; a second, higher band (0.30) escalates from an automated message to a human phone call.
+
+| Risk band | Action | Orders per 1,000 | Cost implication |
+|---|---|---|---|
+| [0.00, 0.10) | no action | 820.2 | expected cost if left unflagged: about 3210.7 INR per 1,000 orders in missed cancellations |
+| [0.10, 0.30) | proactive confirmation message | 144.6 | a message costs about 15 INR each if the order was not actually going to cancel |
+| [0.30, 1.01) | human support call | 35.1 | a call is more costly per order than a message, reserved for the highest-risk band |
+# Part E: serving, MLOps and responsible AI
+
+## Task 6(i): fairness
+
+At the chosen cancel-risk threshold (0.10), per city on the test set:
+
+| City | Orders | Selection rate | TPR | FPR | Precision |
+|---|---|---|---|---|---|
+| Bengaluru | 518 | 0.1795 | 0.5152 | 0.1567 | 0.1828 |
+| Delhi | 450 | 0.1489 | 0.5600 | 0.1247 | 0.2090 |
+| Hyderabad | 426 | 0.1761 | 0.6552 | 0.1411 | 0.2533 |
+| Mumbai | 525 | 0.2210 | 0.6552 | 0.1956 | 0.1638 |
+| Pune | 473 | 0.1670 | 0.5854 | 0.1273 | 0.3038 |
+
+- **Demographic parity difference** (largest minus smallest selection rate across cities): **0.0721**.
+- **Equal-opportunity difference** (largest minus smallest true-positive rate): **0.1400**.
+- **Selection ratio** (smallest selection rate divided by largest): **0.6739** (flagged, below the 0.80 rule of thumb).
+
+**Honest interpretation (rewrite in your own words):** [State plainly which city has the highest and lowest selection rate and whether that gap tracks a real difference in cancellation behaviour (compare selection rate with each city's actual cancellation rate) or looks like the model treating equally-risky orders differently by city. Note that a small demographic parity difference does not guarantee fairness if the underlying true cancellation rates genuinely differ by city: forcing equal selection rates across cities with different true risk would itself be a trade-off (it would lower precision in high-risk cities and lower recall in low-risk ones).]
+
+**One mitigation and its trade-off:** [for example: apply a city-specific threshold chosen so each city's selection rate is closer to the overall rate, rather than one global threshold; trade-off: this raises the false-positive rate in some cities to equalise selection rate, which means more unnecessary confirmation calls there, and it requires justifying to customers why the same risk score leads to different actions in different cities.]
+
+## Task 6(iv): human oversight
+
+Bands are derived from the Part B Stage 2 cost sweep: the chosen cost-optimal threshold (0.10) is where action begins; a second, higher band (0.30) escalates from an automated message to a human phone call.
+
+| Risk band | Action | Orders per 1,000 | Cost implication |
+|---|---|---|---|
+| [0.00, 0.10) | no action | 820.2 | expected cost if left unflagged: about 3210.7 INR per 1,000 orders in missed cancellations |
+| [0.10, 0.30) | proactive confirmation message | 144.6 | a message costs about 15 INR each if the order was not actually going to cancel |
+| [0.30, 1.01) | human support call | 35.1 | a call is more costly per order than a message, reserved for the highest-risk band |
